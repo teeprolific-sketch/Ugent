@@ -14,7 +14,9 @@ The admin API has no endpoint that returns them, so no role can see them.
 | Account | Name, language, plan, platform, status, trust level, last seen | Short name ("Adaeze O."), never the full name |
 | Plans and tasks | Synced for backup | Counts only |
 | Connections | Google tokens (encrypted at rest by the provider), WhatsApp Business number | Which services are connected; numbers masked (`+234 803 ••• ••67`) |
-| Support tickets | The message the user chose to send | Redacted: phone numbers, emails, card and account numbers, codes, PINs, passwords and the user's own name removed |
+| Support tickets (app, WhatsApp, email) | The messages the person sent, and staff replies | Redacted: phone numbers, emails, card and account numbers, codes, PINs, passwords and the user's own name removed |
+| Chat messages shared with support | Only if the person switches it on, at most 10, encrypted (AES-256-GCM) | Counts only, until a staff member with the right role opens them with a reason (logged). Deleted when the ticket has been closed 14 days, or after 90 days |
+| Errors | Error type, place, code locations; server messages with values removed | The same. Phone reports have no message at all, and people can turn them off |
 | Agent activity | Action type, outcome, error code, timing, model | Exactly that, with a fixed summary ("Reschedule (traffic) · 2 plans"). Never message text, names or numbers |
 | Phone telemetry | Action type, fixed status, error code from a short list | Same. The server rejects any extra field, so free text can't arrive |
 | AI usage | Tokens, model, latency, cost | Totals and per-model figures |
@@ -42,7 +44,14 @@ Server logs carry a request ID and the error type, never request bodies, tokens,
   everything it owns; activity totals are kept without the user ID.
 - Requests made outside the app are logged in **Privacy requests** and answered within 30 days.
 
-## Not built yet
+## How long things are kept
 
-Break-glass access to content a user explicitly shares with support, field-level encryption, automatic retention
-deletion. Until they exist, staff simply cannot see content.
+A daily clean-up removes detail older than the policy (see Data clean-up in the console), after adding it to daily totals:
+agent activity and AI usage 30 days, WhatsApp Business messages 30 days, error reports 30 days, support conversations 14 days
+after the ticket closes, the audit log 7 years. The policy can only change within fixed limits, and every change is versioned.
+
+## Emergency access
+
+For a real emergency (someone may be harmed, or a legal order), a Super Admin or Trust & Safety asks with a written reason, a
+different Super Admin approves, and the requester alone sees what our servers hold about that one person for 2 hours. Every view
+is logged, and the person sees it in their data export. It cannot reach chats, memory or notes, because those never leave the phone.

@@ -21,8 +21,13 @@ Built: staff accounts, access keys, 8 roles, the audit log (append-only in the d
 AI usage and cost, the phone's policy (`/api/config`) and content-free telemetry. See `ADMIN_GUIDE.md`, `ADMIN_API.md`,
 `ADMIN_CONFIG.md`, `PRIVACY_MODEL.md` and `INCIDENT_PLAYBOOK.md`.
 
-Not built yet: prompt and routing management, WhatsApp and email support inboxes, error tracking and metrics (D3, D4),
-field encryption (D6), retention jobs (D7), break-glass content access, and Phase 2 and 3.
+Then built (phase 2): AI prompt versions with second-person approval and one-step rollback, chat routing (model, effort,
+limits) from an allowlist; WhatsApp and email support inboxes with replies on the same channel; content users choose to share
+with support, encrypted (D6, AES-256-GCM, key rotation by key ID); built-in error tracking instead of Sentry (D3); the daily
+clean-up with daily totals (D7); emergency access with a second Super Admin, 2 hours, logged on every view and shown to the user.
+
+Not built yet: metrics and alerting to a pager (D4), product analytics (Phase 2 section 5.3), evals for prompt changes,
+and Phase 3.
 Read with `ADMIN_CURRENT_STATE.md` (what exists) and `UGENT_ADMIN_PROMPT.md` (the brief).
 
 ## 1. Shape of the solution

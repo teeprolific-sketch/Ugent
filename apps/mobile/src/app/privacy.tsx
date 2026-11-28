@@ -85,6 +85,7 @@ export default function Privacy() {
             <T v="small" muted>{state.policy.trustLevel === 0 ? 'Ugent only suggests. Nothing happens until you tap it.' : state.policy.trustLevel === 1 ? 'Ugent can add tasks and plans. It will not start calls or send messages.' : 'Ugent can also start calls and messages, always after you confirm.'}</T>
           </View>
         ) : null}
+        {apiConfigured() ? sw('Send crash reports', 'Only what broke and where in the app. Never your messages or plans.', s.crashReports, (v) => state.setSettings({ crashReports: v })) : null}
         {apiConfigured() ? sw('Smarter answers when online', "Sends your message and today's plan to Ugent's AI. Off: chat stays on the phone.", s.cloudChat, (v) => state.setSettings({ cloudChat: v })) : null}
       </Group>
 

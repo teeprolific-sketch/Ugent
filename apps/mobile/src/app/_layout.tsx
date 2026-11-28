@@ -1,7 +1,7 @@
 import { NotoSans_400Regular, NotoSans_500Medium, NotoSans_600SemiBold, NotoSans_700Bold } from '@expo-google-fonts/noto-sans';
 import { Outfit_400Regular, Outfit_500Medium, Outfit_600SemiBold, Outfit_700Bold, useFonts } from '@expo-google-fonts/outfit';
 import NetInfo from '@react-native-community/netinfo';
-import { Stack, type ErrorBoundaryProps } from 'expo-router';
+import { Stack, usePathname, type ErrorBoundaryProps } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
@@ -14,6 +14,7 @@ import { initNotifications, scheduleReminders } from '@/lib/notifications';
 import { initPurchases } from '@/lib/purchases';
 import { syncNow, syncSoon } from '@/lib/sync';
 import { refreshPolicy } from '@/lib/policy';
+import { flushErrors, installGlobalHandler, reportError, setCurrentScreen } from '@/lib/errorReport';
 import { refreshCloud, refreshImports } from '@/lib/connections';
 import { refreshTeam } from '@/lib/team';
 import { registerBackgroundWork } from '@/lib/background';
@@ -22,12 +23,15 @@ import { useApp } from '@/store';
 import { setFontLanguage, useColors, useTheme } from '@/theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
+installGlobalHandler();
 initNotifications();
 // On web, skip NetInfo's reachability ping (it fetches the site root); Ugent only needs "connected or not".
 if (Platform.OS === 'web') NetInfo.configure({ reachabilityShouldRun: () => false });
 
 export default function RootLayout() {
   const c = useColors();
+  const pathname = usePathname();
+  useEffect(() => { setCurrentScreen(pathname); }, [pathname]);
   const themeBase = useTheme().base;
   const [fontsLoaded] = useFonts({ Outfit_400Regular, Outfit_500Medium, Outfit_600SemiBold, Outfit_700Bold, NotoSans_400Regular, NotoSans_500Medium, NotoSans_600SemiBold, NotoSans_700Bold });
   const lang = useApp((s) => s.profile.lang);
@@ -45,6 +49,7 @@ export default function RootLayout() {
     // Syncing is small and always runs. While saving data, skip the extras (Google, Gmail, team refresh) until asked.
     const refreshAll = () => { void syncNow().then(() => {
       void refreshPolicy(); // tiny; runs even while saving data, so paused actions stop quickly
+      void flushErrors();
       if (saveData()) { void refreshImports(); return; }
       void refreshCloud().then(refreshImports);
       if (useApp.getState().me?.teamId) void refreshTeam();
@@ -97,6 +102,7 @@ export default function RootLayout() {
 /** Friendly crash screen: nothing is lost (data is saved on the phone), one tap to try again. */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   const c = useColors();
+  useEffect(() => { void reportError(error, true); }, [error]);
   return (
     <View style={{ flex: 1, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 16 }}>
       <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center' }}>

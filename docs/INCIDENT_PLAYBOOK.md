@@ -15,6 +15,8 @@ An incident is anything broken or unsafe for many people at once. One person's p
 1. **Stop the harm first.** In Agent controls, pause the action or integration that is causing it. Every pause needs
    a reason and takes effect within a minute. If the cloud AI is misbehaving, pause *Cloud AI chat*: the phone's own
    assistant keeps answering.
+   If the AI's replies went wrong after a prompt change, go back to the previous version in AI prompts & routing (one
+   step, no second approval). If the model itself is slow or failing, switch routing to another model or turn cloud chat off.
 2. **Open an incident** (Incidents → Open an incident). You are the owner until you hand it over in an update.
 3. **Keep the timeline.** Add an update whenever something changes: what you found, what you tried, what worked.
 4. **Tell users** when they notice (SEV-1 and most SEV-2). Use *Tell users* to record the exact words used in the

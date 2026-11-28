@@ -18,11 +18,11 @@ Every staff member has their **own access key**, which looks like `ugk_ab3k9xq2_
 
 | Role | Can |
 | --- | --- |
-| Super Admin | Everything, including staff, access keys and approvals. |
-| Support | Tickets, user accounts (suspend, sign out, disconnect, lower trust, notes), privacy requests. Sees masked names and contacts only. |
-| AI Quality | Activity and AI usage. No accounts. |
-| Trust & Safety | Suspend and ban accounts, lower trust, pause actions and integrations, incidents, audit log. |
-| Integrations & Ops | Pause integrations (Google, WhatsApp Business, cloud chat), incidents. |
+| Super Admin | Everything, including staff, access keys, approvals and the data clean-up policy. |
+| Support | Tickets (app, WhatsApp, email), user accounts (suspend, sign out, disconnect, lower trust, notes), privacy requests, shared chat messages (with a reason), clean-up status. Sees masked names and contacts only. |
+| AI Quality | Activity, AI usage, errors, and AI prompts and routing (drafts, rollback, routing). No accounts. |
+| Trust & Safety | Suspend and ban accounts, lower trust, pause actions and integrations, incidents, audit log, shared chat messages, and asking for emergency access. |
+| Integrations & Ops | Pause integrations (Google, WhatsApp Business, cloud chat), incidents, errors (resolve and ignore), read AI prompts and routing. |
 | Finance | AI usage and cost, model prices and the naira rate. No users or activity. |
 | Growth | Home page numbers only. |
 | Analyst | Home page numbers and AI usage, read only. |
@@ -33,7 +33,7 @@ The server checks the role on every request. The console only hides buttons a ro
 
 - **Home**: whether anything needs you, with an Open button for each item, today's numbers in plain words, and shortcuts for your role.
 - **Users**: search by name or user ID. Open someone to see their account, trust level, what is connected and recent activity, and to act.
-- **Support**: tickets from the app. Phone numbers, emails, card numbers and codes are removed before you see them.
+- **Support**: messages from the app, WhatsApp and email, one conversation per person. Replies go back the same way (WhatsApp only within 24 hours of their last message). Phone numbers, emails, card numbers and codes are removed before you see them. If the person shared recent chat messages, you can open them with a reason; that is logged.
 - **Agent controls**: pause any action type (for example "Send a WhatsApp or SMS") or integration for everyone within a minute.
   Money actions (pay a bill, buy airtime, send money) stay off until one Super Admin asks and a different one approves.
 - **Activity**: what Ugent suggested and did, and whether it worked. Types and outcomes only, never what anyone wrote.
@@ -41,8 +41,19 @@ The server checks the role on every request. The console only hides buttons a ro
 - **Incidents**: open one when something is broken for many people; keep the timeline; record what users were told; resolve.
 - **Approvals**: changes that need a second person.
 - **AI usage & cost**: cloud AI requests, tokens and cost in dollars and naira. Finance sets prices here.
+- **AI prompts & routing**: the instructions every cloud reply follows, and which model answers. AI Quality writes a draft and compares it with the live one; a Super Admin who didn't write it approves it. Going back to an earlier version is one step. Routing (model, effort, longest reply, time limit, cloud on or off) is saved as versions. A prompt can change how Ugent talks, never which actions exist.
+- **Errors**: what broke on the servers or in the app, grouped, with counts. Mark resolved (it reopens if it happens again) or ignore.
 - **Staff & access keys**: add people, change roles, issue and revoke keys, disable accounts.
 - **Audit log**: every change, who made it, when, why, and what it was before and after. Nobody can edit or delete it.
+- **Data clean-up**: how long each kind of record is kept, and the daily runs. Super Admins can change the policy within fixed limits or run it now.
+
+## Emergency access
+
+On a user's page, Super Admins and Trust & Safety can ask for emergency access when someone may be harmed or the law requires it.
+Write what is happening and why (at least 20 characters, with any case or police reference). A different Super Admin must approve
+within an hour. You then see everything our servers hold about that person (full name, plans, tasks, WhatsApp Business messages,
+support conversations, shared messages) for 2 hours. Every view is logged, you can end it early, and the person sees in their
+data export that Ugent staff opened their account, when and why. Chats, memory and notes are on their phone and can't be reached.
 
 ## Rules everyone follows
 

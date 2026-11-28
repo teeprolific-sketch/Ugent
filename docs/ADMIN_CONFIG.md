@@ -20,6 +20,27 @@ The console has no database access and no secrets. Everything it does goes throu
 
 Then run the migrations (`npm run db:migrate -w @ugent/api`) and create the first Super Admin (see `ADMIN_GUIDE.md`).
 
+## Data protection and the daily clean-up
+
+| Variable | What it does |
+| --- | --- |
+| `DATA_ENCRYPTION_KEY` | 32 random bytes, base64 (`openssl rand -base64 32`). Encrypts chat messages users share with support. Without it the app sends requests without them. |
+| `DATA_ENCRYPTION_KEY_OLD` | Only while rotating keys: the previous key, so older rows stay readable. |
+| `CRON_SECRET` | The scheduler sends it as `Authorization: Bearer <CRON_SECRET>` to `/api/cron/retention` once a day (GET or POST). |
+
+Any scheduler works: Vercel Cron, a server crontab (`curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://api.ugent.app/api/cron/retention`)
+or Cloud Scheduler. Home shows a warning if it hasn't run for two days.
+
+## Support inboxes
+
+| Variable | What it does |
+| --- | --- |
+| `SUPPORT_WA_PHONE_NUMBER_ID` | Ugent's own support number on the same Meta app as WhatsApp Business (uses `META_WA_TOKEN` and `WA_APP_SECRET`). Messages to it arrive on the existing `/api/webhooks/whatsapp` and become tickets. |
+| `SUPPORT_EMAIL_INBOUND_TOKEN` | Postmark inbound webhook: `https://<api host>/api/webhooks/support-email?token=<this>`. |
+| `POSTMARK_SERVER_TOKEN`, `SUPPORT_EMAIL_FROM` | Sending email replies (the From address must be verified in Postmark). |
+
+Without these, the console says which channel isn't set up, and replies are saved but marked "not sent".
+
 ## Building the console
 
 ```bash
