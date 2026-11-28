@@ -18,10 +18,15 @@ export function validSignature(raw: string, header: string | null): boolean {
 
 export async function sendText(phoneNumberId: string, to: string, body: string): Promise<boolean> {
   if (!waCanSend()) return false;
-  const res = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.META_WA_TOKEN}` },
-    body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body } }),
-  });
-  return res.ok;
+  // A network failure counts as "not sent": the webhook must still answer Meta, or Meta keeps retrying.
+  try {
+    const res = await fetch(`${process.env.WA_API_BASE || 'https://graph.facebook.com'}/v21.0/${phoneNumberId}/messages`, {
+      method: 'POST', signal: AbortSignal.timeout(10000),
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.META_WA_TOKEN}` },
+      body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body } }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }

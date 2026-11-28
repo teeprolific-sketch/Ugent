@@ -116,16 +116,23 @@ export const waitlist = pgTable('waitlist', {
 
 export const supportRequests = pgTable('support_requests', {
   id: text('id').primaryKey(),
-  userId: text('user_id').notNull(),
+  /** Null for messages from WhatsApp or email that don't belong to a known account. */
+  userId: text('user_id'),
   topic: text('topic').notNull(),
   message: text('message').notNull(),
   contact: text('contact'),
+  /** Where it came from and where replies go: app | whatsapp | email. */
+  channel: text('channel').notNull().default('app'),
   /** Ticket workflow: open | waiting | closed. */
   status: text('status').notNull().default('open'),
   priority: text('priority').notNull().default('normal'),
   assignedTo: text('assigned_to'),
+  lastInboundAt: timestamp('last_inbound_at', { withTimezone: true }),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+  /** Set by the clean-up job once the conversation text has been removed. */
+  purgedAt: timestamp('purged_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [index('support_contact').on(t.channel, t.contact)]);
 
 /* ---------- Admin console ---------- */
 
@@ -267,6 +274,10 @@ export const ticketMessages = pgTable('ticket_messages', {
   ticketId: text('ticket_id').notNull(),
   staffId: text('staff_id'),
   body: text('body').notNull(),
+  /** out: staff to user; in: user to staff (WhatsApp, email or the app). */
+  direction: text('direction').notNull().default('out'),
+  /** For replies: app (shown in the app) | sent | failed | not_configured. For incoming messages: received. */
+  delivery: text('delivery').notNull().default('app'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -312,3 +323,104 @@ export const configVersions = pgTable('config_versions', {
   reason: text('reason').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index('config_key_version').on(t.key, t.version)]);
+
+/* ---------- AI prompts, errors, retention, shared content, emergency access ---------- */
+
+/** Versions of Ugent's cloud system prompt. Exactly one is live; going live needs a second person's approval. */
+export const promptVersions = pgTable('prompt_versions', {
+  id: text('id').primaryKey(),
+  version: integer('version').notNull().unique(),
+  text: text('text').notNull(),
+  note: text('note').notNull(),
+  /** draft | pending | live | retired | rejected */
+  status: text('status').notNull().default('draft'),
+  createdBy: text('created_by').notNull(),
+  approvalId: text('approval_id'),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Errors grouped by where they happen. Messages are scrubbed of numbers, emails and quoted values. */
+export const errorGroups = pgTable('error_groups', {
+  fingerprint: text('fingerprint').primaryKey(),
+  /** api | app */
+  source: text('source').notNull(),
+  name: text('name').notNull(),
+  place: text('place').notNull(),
+  frames: jsonb('frames').notNull(),
+  message: text('message'),
+  /** open | resolved | ignored. A resolved group that happens again reopens. */
+  status: text('status').notNull().default('open'),
+  count: integer('count').notNull().default(0),
+  lastVersion: text('last_version'),
+  firstSeen: timestamp('first_seen', { withTimezone: true }).notNull().defaultNow(),
+  lastSeen: timestamp('last_seen', { withTimezone: true }).notNull().defaultNow(),
+  resolvedBy: text('resolved_by'),
+  resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+});
+
+export const errorEvents = pgTable('error_events', {
+  id: text('id').primaryKey(),
+  fingerprint: text('fingerprint').notNull(),
+  requestId: text('request_id'),
+  platform: text('platform'),
+  appVersion: text('app_version'),
+  fatal: boolean('fatal').notNull().default(false),
+  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('error_events_at').on(t.at), index('error_events_fp').on(t.fingerprint, t.at)]);
+
+/** Daily totals kept after detailed rows are cleaned up. */
+export const usageDaily = pgTable('usage_daily', {
+  day: text('day').notNull(),
+  model: text('model').notNull(),
+  requests: integer('requests').notNull(),
+  tokensIn: bigint('tokens_in', { mode: 'number' }).notNull(),
+  tokensOut: bigint('tokens_out', { mode: 'number' }).notNull(),
+  costUsdMicro: bigint('cost_usd_micro', { mode: 'number' }),
+  users: integer('users').notNull(),
+}, (t) => [primaryKey({ columns: [t.day, t.model] })]);
+
+export const actionDaily = pgTable('action_daily', {
+  day: text('day').notNull(),
+  actionType: text('action_type').notNull(),
+  status: text('status').notNull(),
+  count: integer('count').notNull(),
+}, (t) => [primaryKey({ columns: [t.day, t.actionType, t.status] })]);
+
+/** Runs of scheduled jobs (the daily clean-up), with counts only. */
+export const jobRuns = pgTable('job_runs', {
+  id: text('id').primaryKey(),
+  job: text('job').notNull(),
+  trigger: text('trigger').notNull(),
+  ok: boolean('ok').notNull(),
+  result: jsonb('result').notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Content a user chose to share with support (for example, recent chat messages). Encrypted with DATA_ENCRYPTION_KEY. */
+export const sharedContent = pgTable('shared_content', {
+  id: text('id').primaryKey(),
+  ticketId: text('ticket_id').notNull(),
+  userId: text('user_id').notNull(),
+  kind: text('kind').notNull(),
+  items: integer('items').notNull(),
+  keyId: text('key_id').notNull(),
+  iv: text('iv').notNull(),
+  tag: text('tag').notNull(),
+  ciphertext: text('ciphertext').notNull(),
+  consentAt: timestamp('consent_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('shared_ticket').on(t.ticketId)]);
+
+/** Emergency access to what the server holds about one user: approved by a second Super Admin, for 2 hours, for one staff member. */
+export const accessGrants = pgTable('access_grants', {
+  id: text('id').primaryKey(),
+  staffId: text('staff_id').notNull(),
+  userId: text('user_id').notNull(),
+  approvalId: text('approval_id').notNull(),
+  reason: text('reason').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('access_grants_user').on(t.userId)]);

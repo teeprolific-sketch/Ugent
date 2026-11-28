@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { db, schema } from '@/lib/db';
 import { body, handle, HttpError, json } from '@/lib/http';
 import { invalidateSwitches } from '@/lib/policy';
+import { invalidateChatConfig } from '@/lib/prompts';
+import { uid } from '@ugent/core';
 import { audit, needReason, requireStaff } from '@/lib/staff';
 
 /** Approve or reject. The person who asked can never approve their own request. */
@@ -25,8 +27,26 @@ export const POST = handle(async (req: Request, ctx: { params: Promise<{ id: str
       const key = String((a.payload as { key: string }).key);
       await tx.insert(schema.enabledActionTypes).values({ key, enabledBy: staff.id, approvalId: a.id }).onConflictDoNothing();
     }
+    if (a.type === 'publish_prompt') {
+      const P = schema.promptVersions;
+      const promptId = String((a.payload as { promptId: string }).promptId);
+      if (decision === 'approve') {
+        await tx.update(P).set({ status: 'retired' }).where(eq(P.status, 'live'));
+        await tx.update(P).set({ status: 'live', publishedAt: new Date() }).where(eq(P.id, promptId));
+      } else {
+        await tx.update(P).set({ status: 'draft', approvalId: null }).where(eq(P.id, promptId));
+      }
+    }
+    if (decision === 'approve' && a.type === 'emergency_access') {
+      const p = a.payload as { userId: string; minutes?: number };
+      await tx.insert(schema.accessGrants).values({ id: 'ag_' + uid(), staffId: a.requestedBy, userId: p.userId, approvalId: a.id, reason: a.reason,
+        expiresAt: new Date(Date.now() + (p.minutes ?? 120) * 60000) });
+    }
     await audit(tx, staff, { action: `approval.${decision}`, targetType: 'approval', targetId: id, reason, before: { status: 'pending' }, after: { status: decision === 'approve' ? 'approved' : 'rejected', type: a.type, payload: a.payload } });
   });
   invalidateSwitches();
-  return json({ ok: true, message: decision === 'approve' ? 'Approved. The change is live.' : 'Rejected.' });
+  invalidateChatConfig();
+  const done = a.type === 'emergency_access' ? 'Approved. They have access for 2 hours, and every view is logged.'
+    : a.type === 'publish_prompt' ? 'Approved. The new prompt is live; chat uses it within a minute.' : 'Approved. The change is live.';
+  return json({ ok: true, message: decision === 'approve' ? done : a.type === 'publish_prompt' ? 'Rejected. The prompt is back to a draft.' : 'Rejected.' });
 });

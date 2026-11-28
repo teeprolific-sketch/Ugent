@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { db, schema } from '@/lib/db';
 import { json } from '@/lib/http';
 import { recordActionEvents, switches } from '@/lib/policy';
+import { isSupportNumber, receiveInbound } from '@/lib/support';
 import { sendText, validSignature } from '@/lib/whatsapp';
 
 /** Meta checks the webhook once when it is set up. */
@@ -33,6 +34,11 @@ export async function POST(req: Request) {
     const v = change.value;
     const phoneNumberId = v?.metadata?.phone_number_id;
     if (!phoneNumberId || !v?.messages?.length) continue;
+    // Messages to Ugent's own support number become support tickets.
+    if (isSupportNumber(phoneNumberId)) {
+      for (const m of v.messages) { received++; await receiveInbound({ channel: 'whatsapp', contact: m.from, text: m.type === 'text' ? m.text?.body ?? '' : `(${m.type})` }); }
+      continue;
+    }
     const [biz] = await db.select().from(schema.waBusiness).where(eq(schema.waBusiness.phoneNumberId, phoneNumberId)).limit(1);
     if (!biz) continue;
     const [owner] = await db.select().from(schema.users).where(eq(schema.users.id, biz.userId)).limit(1);

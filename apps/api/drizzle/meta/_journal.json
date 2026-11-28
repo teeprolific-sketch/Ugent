@@ -29,6 +29,13 @@
       "when": 1795874663556,
       "tag": "0003_trust_default",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795876499070,
+      "tag": "0004_phase2",
+      "breakpoints": true
     }
   ]
 }

@@ -209,8 +209,14 @@ test('redaction removes numbers, emails, OTPs and known names; masking keeps a h
   const { redactText, maskPhone, maskEmail } = await import('./index');
   const r = redactText('Hi, na Ngozi. Send ₦5,000 to 0123456789, my number na 0803 123 4567, email ada@gmail.com, OTP is 482913, card 4111 1111 1111 1111', ['Ngozi']);
   for (const leak of ['Ngozi', '0123456789', '0803', 'ada@gmail.com', '482913', '4111']) assert.equal(r.includes(leak), false, leak);
-  assert.match(r, /\[name\]/); assert.match(r, /\[email\]/); assert.match(r, /OTP \[hidden\]/i);
+  assert.match(r, /\[name\]/); assert.match(r, /\[email\]/); assert.match(r, /OTP is \[hidden\]/i);
   assert.equal(redactText('Meet at 4pm, room 12, 2 bags of rice'), 'Meet at 4pm, room 12, 2 bags of rice');
+  // Codes a few words after the keyword, in English and Pidgin; passwords without digits; nothing else is touched
+  assert.equal(redactText('The OTP from my bank is 482193, ignore that'), 'The OTP from my bank is [hidden], ignore that');
+  assert.equal(redactText('my PIN na 4821'), 'my PIN na [hidden]');
+  assert.equal(redactText('verification code: 55 21 09'), 'verification code: [hidden]');
+  assert.equal(redactText('password: sunshine'), 'password [hidden]');
+  assert.equal(redactText('Send me the code when you get home'), 'Send me the code when you get home');
   assert.equal(maskPhone('+2348031234567'), '+234 803 ••• ••67');
   assert.equal(maskEmail('ada.obi@gmail.com'), 'a•••••@gmail.com');
 });

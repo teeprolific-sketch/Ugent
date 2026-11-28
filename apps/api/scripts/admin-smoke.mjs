@@ -1,8 +1,12 @@
 // End-to-end checks for the admin console API: access keys, roles, real actions and their effect on users, audit.
 // Run against a live API with two Super Admin keys from `npm run admin:create-staff`:
 //   SUPER_KEY=ugk_… SUPER2_KEY=ugk_… node scripts/admin-smoke.mjs [baseUrl]
+// Load apps/api/.env.local first (the support-inbox checks sign webhooks and talk to a mock WhatsApp/email service on
+// :8099, so the API must run with WA_API_BASE and POSTMARK_API_BASE pointing there).
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
+import postgres from 'postgres';
 
 const BASE = process.argv[2] ?? 'http://localhost:3000';
 let passed = 0;
@@ -174,6 +178,162 @@ assert.equal(r.status, 200);
 r = await call('GET', '/api/me', { token: U3 });
 assert.equal(r.status, 401);
 step('privacy: the user asks for deletion; Support runs the workflow; the account is gone');
+
+// ---------- Phase 2 ----------
+const quality = await add('Kemi Quality', 'quality');
+const QUAL = await login(quality.accessKey);
+const dev4 = randomUUID();
+r = await call('POST', '/api/auth/device', { body: { deviceId: dev4, platform: 'android', name: 'Ngozi Umeh' } });
+const U4 = r.data.token; const uid4 = r.data.me.id;
+
+// Prompts and routing: AI Quality drafts, a Super Admin approves, rollback is one step; routing is versioned
+const promptText = 'You are Ugent, a calm personal assistant for people in Nigeria. '.repeat(6);
+r = await call('POST', '/admin/v1/prompts', { token: QUAL, body: { op: 'draft', text: 'too short', note: 'Test draft' } });
+assert.equal(r.status, 400);
+r = await call('POST', '/admin/v1/prompts', { token: QUAL, body: { op: 'draft', text: promptText, note: 'Shorter Pidgin replies' } });
+assert.equal(r.status, 201); const pv = r.data;
+r = await call('GET', '/admin/v1/prompts', { token: SUP });
+assert.equal(r.status, 403);
+r = await call('POST', '/admin/v1/prompts', { token: QUAL, body: { op: 'request_publish', id: pv.id, reason: 'Evals look good' } });
+assert.equal(r.status, 201); const pap = r.data.id;
+r = await call('POST', `/admin/v1/approvals/${pap}`, { token: QUAL, body: { decision: 'approve', reason: 'Approving my own' } });
+assert.equal(r.status, 403);
+r = await call('POST', `/admin/v1/approvals/${pap}`, { token: S1, body: { decision: 'approve', reason: 'Read it, looks right' } });
+assert.equal(r.status, 200);
+r = await call('GET', '/admin/v1/prompts', { token: QUAL });
+assert.equal(r.data.live.version, pv.version);
+assert.equal(r.data.live.text, promptText.trim());
+r = await call('POST', '/admin/v1/prompts', { token: QUAL, body: { op: 'rollback', version: 0, reason: 'Replies got worse' } });
+assert.equal(r.status, 200);
+r = await call('GET', '/admin/v1/prompts', { token: QUAL });
+assert.equal(r.data.live.version, 0);
+r = await call('POST', '/admin/v1/prompts', { token: QUAL, body: { op: 'routing', reason: 'Try a faster model', routing: { model: 'gpt-4', effort: 'low', maxTokens: 4096, timeoutMs: 20000, cloudEnabled: true } } });
+assert.equal(r.status, 400);
+r = await call('POST', '/admin/v1/prompts', { token: FIN, body: { op: 'routing', reason: 'Cheaper', routing: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 4096, timeoutMs: 20000, cloudEnabled: true } } });
+assert.equal(r.status, 403);
+r = await call('POST', '/admin/v1/prompts', { token: QUAL, body: { op: 'routing', reason: 'Try a faster model', routing: { model: 'claude-sonnet-5-5', effort: 'low', maxTokens: 4096, timeoutMs: 20000, cloudEnabled: true } } });
+assert.equal(r.status, 200);
+r = await call('GET', '/admin/v1/prompts', { token: QUAL });
+assert.equal(r.data.routing.model, 'claude-sonnet-5-5');
+await call('POST', '/admin/v1/prompts', { token: QUAL, body: { op: 'routing', reason: 'Back to the default', routing: { model: 'claude-opus-5-5', effort: 'low', maxTokens: 4096, timeoutMs: 30000, cloudEnabled: true } } });
+r = await call('POST', '/api/chat', { token: U4, body: { message: 'Remind me to buy bread tomorrow', history: [], lang: 'en', localNow: `${today}T09:00`, state: { events: [], tasks: [], completions: [], peak: 'morning', learn: true, focusMins: 50, name: 'Ngozi' } } });
+assert.equal(r.status, 200);
+step('prompts: AI Quality drafts, only another person approves it live, rollback is immediate; routing is checked, versioned and limited to allowed models');
+
+// Support inboxes: a mock WhatsApp/email service records what Ugent sends
+const sent = [];
+const waFrom = '23480' + String(Date.now()).slice(-8), mailFrom = `kofi${Date.now()}@example.com`;
+const mock = createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { sent.push({ url: req.url, headers: req.headers, body: JSON.parse(b || '{}') }); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); }); });
+await new Promise((res) => mock.listen(8099, '127.0.0.1', res));
+const waPost = async (text) => {
+  const raw = JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: process.env.SUPPORT_WA_PHONE_NUMBER_ID }, messages: [{ from: waFrom, type: 'text', text: { body: text } }] } }] }] });
+  const sig = 'sha256=' + createHmac('sha256', process.env.WA_APP_SECRET).update(raw).digest('hex');
+  const res = await fetch(BASE + '/api/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: raw });
+  return res.status;
+};
+assert.equal(await waPost('Hello, Ugent is not syncing. My code is 482193'), 200);
+assert.equal(await waPost('Still not working'), 200);
+r = await call('GET', '/admin/v1/tickets', { token: SUP });
+const waT = r.data.tickets.find((t) => t.channel === 'whatsapp' && t.status === 'open');
+assert.ok(waT && waT.messages === 2 && !waT.preview.includes('482193') && !JSON.stringify(r.data).includes(waFrom));
+r = await call('POST', `/admin/v1/tickets/${waT.id}`, { token: SUP, body: { action: 'reply', body: 'Sorry about that. Please update the app.' } });
+assert.equal(r.data.delivery, 'sent');
+assert.ok(sent.some((x) => x.url.includes(`/${process.env.SUPPORT_WA_PHONE_NUMBER_ID}/messages`) && x.body.to === waFrom));
+const emailHook = (token, b) => fetch(`${BASE}/api/webhooks/support-email?token=${token}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+assert.equal((await emailHook('wrong', { From: 'kofi@example.com', Subject: 'x', TextBody: 'y' })).status, 401);
+assert.equal((await emailHook(process.env.SUPPORT_EMAIL_INBOUND_TOKEN, { From: mailFrom.replace('kofi', 'Kofi'), Subject: 'Cancel Pro', TextBody: 'How do I cancel?' })).status, 200);
+r = await call('GET', '/admin/v1/tickets', { token: SUP });
+const emT = r.data.tickets.find((t) => t.channel === 'email' && t.status === 'open');
+r = await call('POST', `/admin/v1/tickets/${emT.id}`, { token: SUP, body: { action: 'reply', body: 'Open Google Play, then Subscriptions.' } });
+assert.equal(r.data.delivery, 'sent');
+assert.ok(sent.some((x) => x.url === '/email' && x.body.To === mailFrom && x.headers['x-postmark-server-token']));
+step('support inboxes: WhatsApp and email messages become tickets (redacted, threaded by contact); replies go out on the same channel');
+
+// Shared content: the user shares chat messages with consent; staff open them only with a reason, and it is logged
+r = await call('POST', '/api/support', { token: U4, body: { topic: 'problem', message: 'It moved my meeting without asking', shared: { consent: true, messages: [{ role: 'user', text: 'Move my 4pm with Kemi, OTP 482193' }, { role: 'assistant', text: 'Done, moved to 5pm.' }] } } });
+assert.equal(r.status, 201); assert.equal(r.data.shared, true); const appT = r.data.id;
+r = await call('GET', `/admin/v1/tickets/${appT}`, { token: SUP });
+assert.equal(r.data.shared[0].items, 2); assert.ok(!JSON.stringify(r.data).includes('Kemi'));
+r = await call('POST', `/admin/v1/tickets/${appT}/shared`, { token: FIN, body: { reason: 'Curious about it' } });
+assert.equal(r.status, 403);
+r = await call('POST', `/admin/v1/tickets/${appT}/shared`, { token: SUP, body: { reason: '' } });
+assert.equal(r.status, 400);
+r = await call('POST', `/admin/v1/tickets/${appT}/shared`, { token: SUP, body: { reason: 'Checking what Ugent did with the meeting' } });
+assert.equal(r.status, 200); assert.equal(r.data.items.length, 2); assert.ok(r.data.items[0].text.includes('Kemi') && !r.data.items[0].text.includes('482193'));
+r = await call('POST', `/admin/v1/tickets/${appT}`, { token: SUP, body: { action: 'reply', body: 'We found the cause, thank you.' } });
+assert.equal(r.data.delivery, 'app');
+r = await call('GET', '/api/support', { token: U4 });
+assert.ok(r.data.requests[0].messages.some((m) => m.from === 'support' && m.body.includes('found the cause')));
+r = await call('POST', `/api/support/${appT}`, { token: U4, body: { text: 'Thanks!' } });
+assert.equal(r.status, 200);
+step('shared content: stored encrypted with consent; staff need the right role and a reason to open it; replies reach the app and the user can answer');
+
+// Error tracking: content-free phone reports, grouped; Ops resolves; it reopens if it happens again
+const crash = { name: 'TypeError', screen: '/(tabs)/chat', frames: ['chat.tsx:120', 'useRunActions.ts:31'], fatal: false, appVersion: '1.4.0', platform: 'android' };
+r = await call('POST', '/api/telemetry/errors', { token: U4, body: { errors: [{ ...crash, message: 'Cannot read name of Ngozi' }] } });
+assert.equal(r.status, 400);
+r = await call('POST', '/api/telemetry/errors', { token: U4, body: { errors: [crash, crash] } });
+assert.equal(r.status, 200);
+r = await call('GET', '/admin/v1/errors', { token: OPS });
+const grp = r.data.groups.find((g) => g.source === 'app' && g.place === '/(tabs)/chat');
+assert.ok(grp && grp.count >= 2 && grp.last24h >= 2);
+r = await call('POST', `/admin/v1/errors/${grp.fingerprint}`, { token: QUAL, body: { action: 'resolve', reason: 'Fixed in 1.4.1' } });
+assert.equal(r.status, 403);
+r = await call('POST', `/admin/v1/errors/${grp.fingerprint}`, { token: OPS, body: { action: 'resolve', reason: 'Fixed in 1.4.1' } });
+assert.equal(r.status, 200);
+await call('POST', '/api/telemetry/errors', { token: U4, body: { errors: [crash] } });
+r = await call('GET', '/admin/v1/errors', { token: OPS });
+assert.equal(r.data.groups.find((g) => g.fingerprint === grp.fingerprint).status, 'open');
+step('errors: phone reports carry no message text, group by place, and a resolved error reopens when it happens again');
+
+// Retention: policy is versioned and bounded; the scheduled job rolls up and removes old detail, and clears closed tickets
+const sql = postgres(process.env.DATABASE_URL, { max: 1 });
+await sql`update action_events set at = now() - interval '40 days' where user_id = ${uid4}`;
+await call('POST', `/admin/v1/tickets/${appT}`, { token: SUP, body: { action: 'status', status: 'closed', reason: 'Answered' } });
+await sql`update support_requests set closed_at = now() - interval '20 days' where id = ${appT}`;
+r = await call('POST', '/admin/v1/retention', { token: SUP, body: { op: 'run', reason: 'Trying it' } });
+assert.equal(r.status, 403);
+r = await call('POST', '/admin/v1/retention', { token: S1, body: { op: 'set', reason: 'Shorter audit', policy: { actionEventsDays: 30, usageRecordsDays: 30, waInboxDays: 30, errorEventsDays: 30, closedTicketDays: 14, sessionsDays: 30, auditYears: 3 } } });
+assert.equal(r.status, 400);
+assert.equal((await fetch(BASE + '/api/cron/retention', { method: 'POST', headers: { authorization: 'Bearer wrong' } })).status, 401);
+const cron = await fetch(BASE + '/api/cron/retention', { method: 'POST', headers: { authorization: `Bearer ${process.env.CRON_SECRET}` } });
+const cr = await cron.json();
+assert.equal(cron.status, 200); assert.ok(cr.result.actionEvents >= 1 && cr.result.ticketsCleared >= 1 && cr.result.sharedContent >= 1);
+const [rolled] = await sql`select coalesce(sum(count), 0)::int as n from action_daily`;
+assert.ok(rolled.n >= 1);
+r = await call('GET', `/admin/v1/tickets/${appT}`, { token: S1 });
+assert.equal(r.data.ticket.purged, true); assert.equal(r.data.shared.length, 0); assert.equal(r.data.thread.length, 0);
+r = await call('GET', '/admin/v1/retention', { token: SUP });
+assert.equal(r.status, 200); assert.ok(r.data.runs[0].ok);
+step('retention: bounded, versioned policy; the scheduled clean-up keeps daily totals, removes old activity and clears closed conversations and shared content');
+
+// Emergency access: two people, a strong reason, 2 hours, the requester only, every view logged, visible to the user
+r = await call('POST', '/admin/v1/emergency', { token: SUP, body: { userId: uid4, reason: 'Need to see their data now please' } });
+assert.equal(r.status, 403);
+r = await call('POST', '/admin/v1/emergency', { token: TNS, body: { userId: uid4, reason: 'Urgent' } });
+assert.equal(r.status, 400);
+r = await call('POST', '/admin/v1/emergency', { token: TNS, body: { userId: uid4, reason: 'Police report: account used to threaten someone; need server-held messages now' } });
+assert.equal(r.status, 201); const eap = r.data.id;
+r = await call('POST', `/admin/v1/approvals/${eap}`, { token: TNS, body: { decision: 'approve', reason: 'Approving myself' } });
+assert.equal(r.status, 403);
+r = await call('POST', `/admin/v1/approvals/${eap}`, { token: S2, body: { decision: 'approve', reason: 'Saw the police reference' } });
+assert.equal(r.status, 200);
+r = await call('GET', `/admin/v1/emergency?userId=${uid4}`, { token: TNS });
+const grant = r.data.grants[0]; assert.ok(grant);
+r = await call('GET', `/admin/v1/emergency/${grant.id}`, { token: S1 });
+assert.equal(r.status, 403);
+r = await call('GET', `/admin/v1/emergency/${grant.id}`, { token: TNS });
+assert.equal(r.status, 200); assert.equal(r.data.user.name, 'Ngozi Umeh'); assert.ok(r.data.notOnServer);
+r = await call('GET', '/api/me/export', { token: U4 });
+assert.equal(r.data.emergencyAccessByUgentStaff.length, 1);
+r = await call('POST', `/admin/v1/emergency/${grant.id}`, { token: TNS, body: { action: 'end' } });
+assert.equal(r.status, 200);
+r = await call('GET', `/admin/v1/emergency/${grant.id}`, { token: TNS });
+assert.equal(r.status, 403);
+r = await call('GET', `/admin/v1/audit?target=${uid4}`, { token: S1 });
+assert.ok(['emergency.request', 'emergency.view', 'emergency.end'].every((a) => r.data.entries.some((e) => e.action === a)));
+step('emergency access: needs a strong reason and a second Super Admin, works for the requester only, is logged on every view, ends early, and the user sees it in their export');
+await sql.end(); mock.close();
 
 // Audit trail and revoking a key
 r = await call('GET', '/admin/v1/audit?view=controls', { token: S1 });

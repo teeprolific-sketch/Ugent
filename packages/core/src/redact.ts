@@ -5,8 +5,11 @@
 const RULES: [RegExp, string][] = [
   // Emails
   [/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]'],
-  // OTP and PIN phrases: "OTP 482913", "pin is 1234", "code: 55 21 09"
-  [/\b(otp|pin|code|password|passcode|pwd)\b(\s*(is|:|=|-))?\s*[A-Z0-9]{3,12}/gi, '$1 [hidden]'],
+  // Codes a few words after the keyword: "the OTP from my bank is 482193", "my PIN na 1234", "verification code: 55 21 09"
+  [/\b(otp|pin|code|token|cvv|passcode|verification)\b([^\d\n]{0,40}?)\d(?:[ -]?\d){2,9}\b/gi, '$1$2[hidden]'],
+  // Passwords and codes right after the keyword, letters or digits: "password: sunshine1", "OTP 482913", "pin=AB12"
+  [/\b(password|passcode|pwd)\b(\s*(is|:|=|-))?\s*\S{3,40}/gi, '$1 [hidden]'],
+  [/\b(otp|pin|code)\b(\s*(is|:|=|-))?\s*(?=[A-Z]*\d)[A-Z0-9]{3,12}\b/gi, '$1 [hidden]'],
   // Card numbers (13-19 digits with spaces or dashes)
   [/\b(?:\d[ -]?){13,19}\b/g, '[card]'],
   // Phone numbers: +234 803 123 4567, 0803-123-4567, 08031234567, (0803) 123 4567

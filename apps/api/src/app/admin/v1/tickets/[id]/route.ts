@@ -5,6 +5,7 @@ import { db, schema } from '@/lib/db';
 import { body, handle, HttpError, json } from '@/lib/http';
 import { maskContact, maskName, redactTicket } from '@/lib/adminview';
 import { audit, needReason, requireStaff } from '@/lib/staff';
+import { deliverReply, supportChannels } from '@/lib/support';
 
 async function load(id: string) {
   const [t] = await db.select().from(schema.supportRequests).where(eq(schema.supportRequests.id, id)).limit(1);
@@ -12,20 +13,29 @@ async function load(id: string) {
   return t;
 }
 
-/** A ticket: redacted message, masked contact, the user's plan and recent agent activity, and staff replies. */
+/** A ticket: the conversation (incoming messages redacted), masked contact, the user's plan and recent agent activity,
+ *  and whether the user shared anything (shown only on request, with a reason). */
 export const GET = handle(async (req: Request, ctx: { params: Promise<{ id: string }> }) => {
   await requireStaff(req, 'support.view');
   const t = await load((await ctx.params).id);
-  const [[u], replies, activity] = await Promise.all([
-    db.select().from(schema.users).where(eq(schema.users.id, t.userId)).limit(1),
+  const [[u], thread, activity, shared, staff] = await Promise.all([
+    t.userId ? db.select().from(schema.users).where(eq(schema.users.id, t.userId)).limit(1) : Promise.resolve([]),
     db.select().from(schema.ticketMessages).where(eq(schema.ticketMessages.ticketId, t.id)).orderBy(asc(schema.ticketMessages.createdAt)),
-    db.select().from(schema.actionEvents).where(eq(schema.actionEvents.userId, t.userId)).orderBy(desc(schema.actionEvents.at)).limit(8),
+    t.userId ? db.select().from(schema.actionEvents).where(eq(schema.actionEvents.userId, t.userId)).orderBy(desc(schema.actionEvents.at)).limit(8) : Promise.resolve([]),
+    db.select({ id: schema.sharedContent.id, kind: schema.sharedContent.kind, items: schema.sharedContent.items, consentAt: schema.sharedContent.consentAt }).from(schema.sharedContent).where(eq(schema.sharedContent.ticketId, t.id)),
+    db.select({ id: schema.staffUsers.id, name: schema.staffUsers.name }).from(schema.staffUsers),
   ]);
+  const name = u?.name ?? '';
+  const waWindowOpen = t.channel === 'whatsapp' && !!t.lastInboundAt && Date.now() - t.lastInboundAt.getTime() < 24 * 3600000;
   return json({
-    ticket: { id: t.id, topic: t.topic, status: t.status, priority: t.priority, assignedTo: t.assignedTo, createdAt: t.createdAt,
-      message: redactTicket(t.message, u?.name ?? ''), contact: maskContact(t.contact) },
+    ticket: { id: t.id, topic: t.topic, status: t.status, priority: t.priority, assignedTo: t.assignedTo, createdAt: t.createdAt, channel: t.channel,
+      message: redactTicket(t.message, name), contact: maskContact(t.contact), waWindowOpen, purged: !!t.purgedAt },
     user: u ? { id: u.id, name: maskName(u.name), plan: u.plan, status: u.status, lang: u.lang } : null,
-    replies, activity,
+    thread: thread.map((m) => ({ id: m.id, direction: m.direction, delivery: m.delivery, createdAt: m.createdAt,
+      body: m.direction === 'in' ? redactTicket(m.body, name) : m.body, by: m.staffId ? staff.find((s) => s.id === m.staffId)?.name ?? 'Staff' : null })),
+    // Older clients read replies.
+    replies: thread.filter((m) => m.direction === 'out').map((m) => ({ id: m.id, staffId: m.staffId, body: m.body, createdAt: m.createdAt })),
+    shared, channels: supportChannels(), activity,
   });
 });
 
@@ -41,14 +51,24 @@ export const POST = handle(async (req: Request, ctx: { params: Promise<{ id: str
   const input = await body(req, Act);
   const t = await load((await ctx.params).id);
   const T = schema.supportRequests;
+  let message = 'Ticket updated.';
+  if (input.action === 'reply') {
+    if (t.purgedAt) throw new HttpError(409, 'This conversation was removed after the ticket closed. Ask the user to write again.', 'purged');
+    const text = input.body.trim();
+    const sent = await deliverReply(t, text);
+    await db.transaction(async (tx) => {
+      await tx.insert(schema.ticketMessages).values({ id: 'tm_' + uid(), ticketId: t.id, staffId: staff.id, body: text, direction: 'out', delivery: sent.delivery });
+      if (t.status === 'open' && (sent.delivery === 'sent' || sent.delivery === 'app')) await tx.update(T).set({ status: 'waiting' }).where(eq(T.id, t.id));
+      await audit(tx, staff, { action: 'ticket.reply', targetType: 'ticket', targetId: t.id, reason: `Replied by ${t.channel}`, after: { delivery: sent.delivery } });
+    });
+    message = sent.delivery === 'app' ? 'Reply sent. The user sees it in the app\'s Help screen.'
+      : sent.delivery === 'sent' ? `Reply sent by ${t.channel === 'email' ? 'email' : 'WhatsApp'}.` : sent.note ?? 'Reply saved but not sent.';
+    return json({ ok: sent.delivery === 'sent' || sent.delivery === 'app', delivery: sent.delivery, message });
+  }
   await db.transaction(async (tx) => {
-    if (input.action === 'reply') {
-      await tx.insert(schema.ticketMessages).values({ id: 'tm_' + uid(), ticketId: t.id, staffId: staff.id, body: input.body.trim() });
-      if (t.status === 'open') await tx.update(T).set({ status: 'waiting' }).where(eq(T.id, t.id));
-      await audit(tx, staff, { action: 'ticket.reply', targetType: 'ticket', targetId: t.id, reason: 'Replied to the user' });
-    } else if (input.action === 'status') {
+    if (input.action === 'status') {
       const reason = needReason(input.reason);
-      await tx.update(T).set({ status: input.status }).where(eq(T.id, t.id));
+      await tx.update(T).set({ status: input.status, closedAt: input.status === 'closed' ? new Date() : null }).where(eq(T.id, t.id));
       await audit(tx, staff, { action: 'ticket.status', targetType: 'ticket', targetId: t.id, reason, before: { status: t.status }, after: { status: input.status } });
     } else if (input.action === 'priority') {
       const reason = needReason(input.reason);
@@ -57,7 +77,8 @@ export const POST = handle(async (req: Request, ctx: { params: Promise<{ id: str
     } else {
       await tx.update(T).set({ assignedTo: staff.id }).where(eq(T.id, t.id));
       await audit(tx, staff, { action: 'ticket.assign', targetType: 'ticket', targetId: t.id, reason: 'Took the ticket', after: { assignedTo: staff.id } });
+      message = 'Assigned to you.';
     }
   });
-  return json({ ok: true, message: input.action === 'reply' ? 'Reply saved. The ticket now waits for the user.' : 'Ticket updated.' });
+  return json({ ok: true, message });
 });

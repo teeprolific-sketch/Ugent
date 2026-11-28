@@ -32,6 +32,22 @@ const SERVICE: Record<string, string> = { googleCalendar: 'Google Calendar', gma
 const service = (c: string) => c.replace(/^\w+/, (k) => SERVICE[k] ?? k);
 const plural = (v: number, one: string, many = `${one}s`) => `${n(v)} ${v === 1 ? one : many}`;
 const PLATFORM: Record<string, string> = { android: 'Android', ios: 'iPhone', web: 'Web' };
+const CHANNEL: Record<string, string> = { app: 'App', whatsapp: 'WhatsApp', email: 'Email' };
+const DELIVERY: Record<string, string> = { app: 'shown in the app', sent: 'sent', failed: 'not sent', not_configured: 'saved, not sent (channel not set up)', received: 'received' };
+/** Line-by-line differences between two texts, for reviewing prompt changes. */
+function lineDiff(a: string, b: string) {
+  const x = a.split('\n'), y = b.split('\n');
+  const L = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0));
+  for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out: string[] = [];
+  let i = 0, j = 0;
+  while (i < x.length || j < y.length) {
+    if (i < x.length && j < y.length && x[i] === y[j]) { out.push(`<div class="d-same">${esc(x[i]) || '&nbsp;'}</div>`); i++; j++; }
+    else if (j < y.length && (i >= x.length || L[i][j + 1] >= L[i + 1][j])) { out.push(`<div class="d-add">+ ${esc(y[j])}</div>`); j++; }
+    else { out.push(`<div class="d-del">− ${esc(x[i])}</div>`); i++; }
+  }
+  return out.join('');
+}
 const roleName = (r: string) => ROLE_INFO[r as StaffRole]?.name ?? r;
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
 const $$ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => [...root.querySelectorAll<T>(sel)];
@@ -41,15 +57,18 @@ interface Page { key: string; title: string; sub: string; perm: Permission; badg
 const PAGES: Page[] = [
   { key: 'home', title: 'Home', sub: 'What needs you today', perm: 'overview.view' },
   { key: 'users', title: 'Users', sub: 'Find someone, fix their account', perm: 'users.view' },
-  { key: 'support', title: 'Support', sub: 'Tickets from the app', perm: 'support.view', badge: 'tickets' },
+  { key: 'support', title: 'Support', sub: 'App, WhatsApp and email', perm: 'support.view', badge: 'tickets' },
   { key: 'controls', title: 'Agent controls', sub: 'Pause what Ugent can do', perm: 'controls.view', badge: 'killSwitches' },
   { key: 'activity', title: 'Activity', sub: 'What Ugent did, without content', perm: 'activity.view' },
   { key: 'privacy', title: 'Privacy requests', sub: 'Exports and deletions', perm: 'privacy.view', badge: 'privacyRequests' },
   { key: 'incidents', title: 'Incidents', sub: 'Outages and how we handle them', perm: 'incidents.view', badge: 'incidents' },
   { key: 'approvals', title: 'Approvals', sub: 'Changes that need a second person', perm: 'approvals.view', badge: 'approvals' },
   { key: 'usage', title: 'AI usage & cost', sub: 'Requests, tokens, money', perm: 'usage.view' },
+  { key: 'prompts', title: 'AI prompts & routing', sub: 'How Ugent talks, which model', perm: 'prompts.view' },
+  { key: 'errors', title: 'Errors', sub: 'What broke, where, how often', perm: 'errors.view' },
   { key: 'staff', title: 'Staff & access keys', sub: 'Who can sign in here', perm: 'staff.manage' },
   { key: 'audit', title: 'Audit log', sub: 'Every change, who and why', perm: 'audit.view' },
+  { key: 'retention', title: 'Data clean-up', sub: 'How long we keep things', perm: 'retention.view' },
 ];
 
 interface Me { staff: { id: string; name: string; roles: StaffRole[] }; permissions: Permission[] }
@@ -126,6 +145,14 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
         if (x instanceof ApiError && x.status === 401) { close(); signedOut(x.message); }
       }
     };
+  }
+  /** A read-only window for content that was opened with a reason (shared messages, emergency view). */
+  function showInfo(title: string, html: string, footer = '') {
+    layer.innerHTML = `<div class="scrim"><div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="i-t"><h2 id="i-t">${esc(title)}</h2>${html}
+      <div class="actions">${footer}<button class="btn primary" data-x>Close</button></div></div></div>`;
+    const close = () => { layer.innerHTML = ''; };
+    $('[data-x]', layer).onclick = close;
+    $('.scrim', layer).addEventListener('mousedown', (e) => { if (e.target === e.currentTarget) close(); });
   }
   function showKey(key: string, message: string) {
     layer.innerHTML = `<div class="scrim"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="k-t">
@@ -225,7 +252,7 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
       const quick: [Permission, string, string][] = [
         ['users.view', '#users', 'Find a user'], ['support.view', '#support', 'Answer tickets'], ['controls.kill_action', '#controls', 'Pause something Ugent does'],
         ['controls.kill_integration', '#controls', 'Pause an integration'], ['incidents.manage', '#incidents', 'Open an incident'], ['privacy.process', '#privacy', 'Handle a privacy request'],
-        ['usage.view', '#usage', 'See AI cost'], ['staff.manage', '#staff', 'Add a staff member'], ['audit.view', '#audit', 'Check the audit log'],
+        ['usage.view', '#usage', 'See AI cost'], ['prompts.edit', '#prompts', 'Edit the AI prompt'], ['errors.view', '#errors', 'Check errors'], ['staff.manage', '#staff', 'Add a staff member'], ['audit.view', '#audit', 'Check the audit log'],
       ];
       const seen = new Set<string>();
       const quickHtml = quick.filter(([p, href]) => can(p) && !seen.has(href) && seen.add(href)).map(([, href, label]) => `<a class="btn" href="${href}">${esc(label)}</a>`).join('');
@@ -262,13 +289,15 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
 
     async support(el, id) {
       if (id) return ticketDetail(el, id);
-      const { tickets } = await S.get<{ tickets: any[] }>('/admin/v1/tickets');
+      const { tickets, channels } = await S.get<{ tickets: any[]; channels: { whatsapp: { receive: boolean; send: boolean }; email: { receive: boolean; send: boolean } } }>('/admin/v1/tickets');
       const filter = el.dataset.f ?? 'open';
       const list = tickets.filter((t) => filter === 'all' || t.status === filter);
-      el.innerHTML = `${head('Support', 'Tickets people sent from the app. Phone numbers, emails, card numbers and codes are removed before you see them.')}
+      const off = (['whatsapp', 'email'] as const).filter((c) => !channels?.[c]?.receive || !channels?.[c]?.send);
+      el.innerHTML = `${head('Support', 'Messages from the app, WhatsApp and email in one place. Replies go back the way the message came. Phone numbers, emails, card numbers and codes are removed before you see them.')}
+      ${off.length ? `<div class="note small" style="margin-bottom:16px">${off.map((c) => CHANNEL[c]).join(' and ')} ${off.length > 1 ? 'are' : 'is'} not fully set up yet, so ${off.length > 1 ? 'those messages' : 'messages there'} may not arrive or replies may not go out. See ADMIN_CONFIG.md.</div>` : ''}
       <section class="panel"><div class="chips" style="margin-bottom:12px">${['open', 'waiting', 'closed', 'all'].map((f) => `<button class="chip ${f === filter ? 'on' : ''}" data-f="${f}">${f === 'all' ? 'All' : f[0].toUpperCase() + f.slice(1)} (${f === 'all' ? tickets.length : tickets.filter((t) => t.status === f).length})</button>`).join('')}</div>
-      ${list.length ? `<div class="tbl"><table><thead><tr><th>Ticket</th><th>From</th><th>Priority</th><th>Status</th><th>Received</th></tr></thead><tbody>
-      ${list.map((t) => `<tr class="click ${t.priority === 'high' ? 'stripe-crit' : ''}" data-go="#support/${esc(t.id)}"><td><b>${esc(t.topic[0].toUpperCase() + t.topic.slice(1))}</b><div class="small muted">${esc(t.preview)}</div></td><td>${esc(t.userName)}<div class="small muted">${esc(planName(t.plan ?? ''))}</div></td><td>${pill(t.priority)}</td><td>${pill(t.status)}${t.assignedTo ? `<div class="small muted">${t.assignedTo === me!.staff.id ? 'yours' : 'taken'}</div>` : ''}</td><td>${when(t.createdAt)}</td></tr>`).join('')}
+      ${list.length ? `<div class="tbl"><table><thead><tr><th>Ticket</th><th>From</th><th>Via</th><th>Priority</th><th>Status</th><th>Received</th></tr></thead><tbody>
+      ${list.map((t) => `<tr class="click ${t.priority === 'high' ? 'stripe-crit' : ''}" data-go="#support/${esc(t.id)}"><td><b>${esc(t.topic[0].toUpperCase() + t.topic.slice(1))}</b>${t.hasShared ? ' <span class="pill p-info">shared chat</span>' : ''}<div class="small muted">${esc(t.preview)}</div></td><td>${esc(t.userName)}<div class="small muted">${t.plan ? esc(planName(t.plan)) : t.channel === 'app' ? '' : 'No Ugent account linked'}</div></td><td>${esc(CHANNEL[t.channel] ?? 'App')}${t.messages > 1 ? `<div class="small muted">${t.messages} messages</div>` : ''}</td><td>${pill(t.priority)}</td><td>${pill(t.status)}${t.assignedTo ? `<div class="small muted">${t.assignedTo === me!.staff.id ? 'yours' : 'taken'}</div>` : ''}</td><td>${when(t.createdAt)}</td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">No tickets here. Nice.</div>'}</section>`;
       $$('[data-f]', el).forEach((b) => (b.onclick = () => { el.dataset.f = b.dataset.f!; SCREENS.support(el, null); }));
       bindRows(el);
@@ -363,6 +392,106 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
       upd('data-res', 'resolve', 'Resolve this incident', 'What fixed it?', 'Resolve');
     },
 
+    async prompts(el) {
+      const d = await S.get<any>('/admin/v1/prompts');
+      const canEdit = can('prompts.edit');
+      const r = d.routing, model = d.models.find((m: any) => m.id === r.model);
+      const drafts = d.versions.filter((v: any) => v.status === 'draft' || v.status === 'pending');
+      const past = d.versions.filter((v: any) => v.publishedAt && v.version !== d.live.version);
+      const STATUS: Record<string, [string, string]> = { draft: ['plain', 'draft'], pending: ['pending', 'waiting for approval'], live: ['on', 'live'], retired: ['plain', 'was live'], rejected: ['plain', 'discarded'] };
+      el.innerHTML = `${head('AI prompts & routing', 'The instructions every cloud reply follows, and which model answers. A new prompt needs a second person to approve it; going back to an earlier one is a single step. What Ugent can actually do is fixed in code, so a prompt can change how it talks, never which actions exist.',
+        canEdit ? '<button class="btn primary" id="newdraft">New draft</button>' : '')}
+      <div class="stack">
+        <div class="numbers">
+          <div class="number"><div class="v">${d.live.version === 0 ? 'Built-in' : `v${d.live.version}`}</div><div class="l">Live prompt</div><div class="e">${d.live.version === 0 ? 'The prompt that ships with Ugent.' : esc(d.versions.find((v: any) => v.version === d.live.version)?.note ?? '')}</div></div>
+          <div class="number"><div class="v">${esc(model?.name ?? r.model)}</div><div class="l">Model for chat</div><div class="e">${esc(model?.note ?? '')}</div></div>
+          <div class="number"><div class="v">${r.cloudEnabled ? esc(r.effort[0].toUpperCase() + r.effort.slice(1)) : 'Off'}</div><div class="l">${r.cloudEnabled ? 'Effort' : 'Cloud chat'}</div><div class="e">${r.cloudEnabled ? `Up to ${n(r.maxTokens)} tokens, gives up after ${r.timeoutMs / 1000} s` : 'Everyone is answered by the on-phone assistant.'}</div></div>
+        </div>
+        ${drafts.length ? `<section class="panel"><div class="panel-head"><h2>Drafts</h2></div>${drafts.map((v: any) => `<div class="todo"><div class="txt"><b>v${v.version}: ${esc(v.note)}</b><span class="small muted">by ${esc(v.createdByName ?? '')} · ${when(v.createdAt)} · ${n(v.text.length)} characters</span></div>
+          ${pill(STATUS[v.status][0], STATUS[v.status][1])}<button class="btn small" data-diff="${v.version}">Compare with live</button>
+          ${canEdit && v.status === 'draft' ? `<button class="btn small primary" data-pub="${esc(v.id)}">Ask to make live</button><button class="btn small" data-discard="${esc(v.id)}">Discard</button>` : ''}</div>`).join('')}</section>` : ''}
+        <section class="panel"><div class="panel-head"><h2>Live prompt</h2><button class="btn small" data-view-live>Read it</button></div>
+          <p class="small muted" style="margin:0">${n(d.live.text.length)} characters. Dates and each person's details are added per message, so this text stays the same for everyone (and cheaper to send).</p>
+          ${past.length || d.live.version !== 0 ? `<h3 style="margin-top:14px">Earlier live versions</h3>${[...past.map((v: any) => ({ version: v.version, note: v.note, at: v.publishedAt })), ...(d.live.version !== 0 ? [{ version: 0, note: 'The prompt that ships with Ugent', at: null }] : [])].map((v: any) => `<div class="todo"><div class="txt"><b>${v.version === 0 ? 'Built-in' : `v${v.version}`}: ${esc(v.note)}</b>${v.at ? `<span class="small muted">went live ${when(v.at)}</span>` : ''}</div><button class="btn small" data-diff="${v.version}">Compare</button>${canEdit ? `<button class="btn small" data-rollback="${v.version}">Go back to this</button>` : ''}</div>`).join('')}` : ''}</section>
+        <section class="panel"><div class="panel-head"><h2>Routing</h2>${canEdit ? '<button class="btn small" id="route">Change</button>' : ''}</div>
+          <dl class="kv"><dt>Model</dt><dd>${esc(model?.name ?? r.model)} <span class="small muted">$${model?.inUsd ?? '?'} in / $${model?.outUsd ?? '?'} out per million tokens</span></dd><dt>Effort</dt><dd>${esc(r.effort)} <span class="small muted">higher thinks more, costs more and is slower</span></dd>
+          <dt>Longest reply</dt><dd>${n(r.maxTokens)} tokens</dd><dt>Give up after</dt><dd>${r.timeoutMs / 1000} seconds, then the on-phone assistant answers</dd><dt>Cloud chat</dt><dd>${r.cloudEnabled ? pill('on', 'on') : pill('off', 'off for everyone')}</dd></dl>
+          ${d.routingHistory.length ? `<h3 style="margin-top:14px">Changes</h3><ul class="timeline">${d.routingHistory.map((h: any) => `<li>v${h.version}: ${esc(d.models.find((m: any) => m.id === h.value.model)?.name ?? h.value.model)}, ${esc(h.value.effort)} effort${h.value.cloudEnabled ? '' : ', cloud off'}<div class="small muted">${esc(h.reason)} · ${esc(h.by ?? '')} · ${when(h.at)}</div></li>`).join('')}</ul>` : ''}</section>
+      </div>`;
+      const textOf = (v: number) => (v === 0 ? d.builtIn.text : v === d.live.version ? d.live.text : d.versions.find((x: any) => x.version === v)?.text ?? '');
+      $('[data-view-live]', el).onclick = () => showInfo(`Live prompt (${d.live.version === 0 ? 'built-in' : `v${d.live.version}`})`, `<pre class="prompt-text">${esc(d.live.text)}</pre>`);
+      $$('[data-diff]', el).forEach((b) => (b.onclick = () => { const v = Number(b.dataset.diff); showInfo(`${v === 0 ? 'Built-in' : `v${v}`} compared with the live prompt`, `<p class="small muted">Green lines are only in ${v === 0 ? 'the built-in prompt' : `v${v}`}; red lines are only in the live prompt.</p><div class="diff">${lineDiff(d.live.text, textOf(v))}</div>`); }));
+      $('#newdraft', el)?.addEventListener('click', () => ask({ title: 'New prompt draft', reason: false, confirm: 'Save draft',
+        intro: 'Starts from the live prompt. Saving does not change anything for users: a draft goes live only after another person approves it.',
+        fields: [{ name: 'text', label: 'Prompt', type: 'textarea', value: d.live.text }, { name: 'note', label: 'What changed, in a few words', placeholder: 'e.g. Shorter replies in Pidgin' }],
+        run: (v) => post('/prompts', { op: 'draft', text: v.text, note: v.note }) }));
+      $$('[data-pub]', el).forEach((b) => (b.onclick = () => ask({ title: 'Ask to make this live?', confirm: 'Send for approval', intro: 'A Super Admin other than you must approve it within 48 hours.', reasonHint: 'Why is it better? e.g. "Tested on 40 Pidgin chats, replies shorter"',
+        run: (v) => post('/prompts', { op: 'request_publish', id: b.dataset.pub, reason: v.reason }) })));
+      $$('[data-discard]', el).forEach((b) => (b.onclick = () => ask({ title: 'Discard this draft?', confirm: 'Discard', run: (v) => post('/prompts', { op: 'discard', id: b.dataset.discard, reason: v.reason }) })));
+      $$('[data-rollback]', el).forEach((b) => (b.onclick = () => ask({ title: `Go back to ${b.dataset.rollback === '0' ? 'the built-in prompt' : `v${b.dataset.rollback}`}?`, danger: true, confirm: 'Go back now',
+        intro: 'It was live before, so no second approval is needed. Chat uses it within a minute.', reasonHint: 'What went wrong with the current one?',
+        run: (v) => post('/prompts', { op: 'rollback', version: Number(b.dataset.rollback), reason: v.reason }) })));
+      $('#route', el)?.addEventListener('click', () => ask({ title: 'Change routing', confirm: 'Save routing',
+        intro: 'Saved as a new version and used within a minute. Whatever you choose, the on-phone assistant answers when the cloud is off, slow or failing.',
+        fields: [
+          { name: 'model', label: 'Model', type: 'select', value: r.model, options: d.models.map((m: any) => [m.id, `${m.name}: ${m.note} ($${m.inUsd} / $${m.outUsd} per million tokens)`]) },
+          { name: 'effort', label: 'Effort', type: 'select', value: r.effort, options: d.efforts.map((e: string) => [e, e === 'low' ? 'Low: quickest, best for chat' : e === 'medium' ? 'Medium' : 'High: slowest, most thorough']) },
+          { name: 'maxTokens', label: `Longest reply in tokens (${d.limits.routing.maxTokens[0]} to ${d.limits.routing.maxTokens[1]})`, type: 'number', value: String(r.maxTokens) },
+          { name: 'timeout', label: `Give up after, in seconds (${d.limits.routing.timeoutMs[0] / 1000} to ${d.limits.routing.timeoutMs[1] / 1000})`, type: 'number', value: String(r.timeoutMs / 1000) },
+          { name: 'cloud', label: 'Cloud chat', type: 'select', value: r.cloudEnabled ? 'on' : 'off', options: [['on', 'On'], ['off', 'Off: everyone gets the on-phone assistant']] },
+        ],
+        reasonHint: 'e.g. "Sonnet is fast enough for chat; halves cost"',
+        run: (v) => post('/prompts', { op: 'routing', reason: v.reason, routing: { model: v.model, effort: v.effort, maxTokens: Number(v.maxTokens), timeoutMs: Math.round(Number(v.timeout) * 1000), cloudEnabled: v.cloud === 'on' } }) }));
+    },
+
+    async errors(el) {
+      const f = el.dataset.f ?? 'open';
+      const d = await S.get<{ groups: any[]; hourly: { h: string; n: number }[] }>(`/admin/v1/errors${f === 'all' ? '' : `?status=${f}`}`);
+      const canDo = can('errors.manage');
+      const total = d.hourly.reduce((a, x) => a + x.n, 0);
+      const hours = Array.from({ length: 24 }, (_, i) => { const t = new Date(Date.now() - (23 - i) * 3600000); const key = t.toISOString().slice(0, 13); return d.hourly.find((x) => x.h === key)?.n ?? 0; });
+      const max = Math.max(1, ...hours);
+      el.innerHTML = `${head('Errors', 'Things that broke on our servers or in the app, grouped by what went wrong and where. Nothing a person typed is stored here: app reports carry no message at all, and server messages have values removed.')}
+      <div class="stack">
+        <section class="panel"><div class="panel-head"><h2>Last 24 hours</h2><span class="small muted">${n(total)} error${total === 1 ? '' : 's'}</span></div>
+          <div class="bars" role="img" aria-label="Errors per hour, last 24 hours">${hours.map((h, i) => `<div class="${i === 23 ? 'last' : ''}" style="height:${Math.max(2, (h / max) * 100)}%" title="${h} errors"></div>`).join('')}</div>
+          <div class="bar-labels"><span>24 h ago</span><span>now</span></div></section>
+        <section class="panel"><div class="chips" style="margin-bottom:12px">${[['open', 'Open'], ['resolved', 'Resolved'], ['ignored', 'Ignored'], ['all', 'All']].map(([k, l]) => `<button class="chip ${k === f ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
+        ${d.groups.length ? `<div class="tbl"><table><thead><tr><th>Error</th><th>Where</th><th>Last 24 h</th><th>Total</th><th>Last seen</th><th></th></tr></thead><tbody>
+        ${d.groups.map((g) => `<tr class="${g.fatal24h ? 'stripe-crit' : g.isNew ? 'stripe-warn' : ''}"><td><b>${esc(g.name)}</b>${g.isNew ? ' <span class="pill p-warn">new</span>' : ''}${g.fatal24h ? ' <span class="pill p-crit">crashed the app</span>' : ''}${g.message ? `<div class="small muted">${esc(g.message)}</div>` : ''}<div class="mono muted">${esc((g.frames as string[]).slice(0, 3).join(' ← '))}</div></td>
+          <td>${esc(g.source === 'app' ? 'App' : 'Server')}<div class="mono muted">${esc(g.place)}</div>${g.lastVersion ? `<div class="small muted">app ${esc(g.lastVersion)}</div>` : ''}</td><td class="num">${n(g.last24h)}</td><td class="num">${n(g.count)}</td><td>${when(g.lastSeen)}</td>
+          <td>${canDo ? (g.status === 'open' ? `<div class="btns"><button class="btn small" data-res="${esc(g.fingerprint)}">Resolved</button><button class="btn small" data-ign="${esc(g.fingerprint)}">Ignore</button></div>` : `<button class="btn small" data-reopen="${esc(g.fingerprint)}">Open again</button>`) : pill(g.status === 'open' ? 'open' : 'closed', g.status)}${g.resolvedByName ? `<div class="small muted">${esc(g.resolvedByName)}</div>` : ''}</td></tr>`).join('')}
+        </tbody></table></div>` : `<div class="empty">${f === 'open' ? 'No open errors. Good.' : 'Nothing here.'}</div>`}</section>
+      </div>`;
+      $$('[data-f]', el).forEach((b) => (b.onclick = () => { el.dataset.f = b.dataset.f!; SCREENS.errors(el, null); }));
+      const act = (sel: string, action: string, title: string, intro: string) => $$(`[${sel}]`, el).forEach((b) => (b.onclick = () => ask({ title, intro, confirm: 'Save', run: (v) => post(`/errors/${b.getAttribute(sel)}`, { action, reason: v.reason }) })));
+      act('data-res', 'resolve', 'Mark as resolved?', 'If it happens again, it opens again on its own.');
+      act('data-ign', 'ignore', 'Ignore this error?', 'It stays counted but won\'t show on Home or reopen. Use for known, harmless errors.');
+      act('data-reopen', 'reopen', 'Open this error again?', '');
+    },
+
+    async retention(el) {
+      const d = await S.get<any>('/admin/v1/retention');
+      const canDo = can('retention.configure');
+      const unit = (k: string) => (k === 'auditYears' ? 'years' : 'days');
+      const LABEL: Record<string, string> = { actionEventsDays: 'Agent activity', usageRecordsDays: 'AI usage', waInboxDays: 'WhatsApp Business messages', errorEventsDays: 'Error reports', closedTicketDays: 'Closed support conversations', sessionsDays: 'Staff sign-in sessions', auditYears: 'Audit log' };
+      const last = d.runs[0];
+      el.innerHTML = `${head('Data clean-up', 'We keep detailed records only as long as we need them. Once a day, older detail is added to daily totals and removed. Chats and memory never reach our servers, so they are not part of this.',
+        canDo ? '<button class="btn" id="runnow">Run now</button><button class="btn primary" id="editpol">Change</button>' : '')}
+      <div class="stack">
+        <div class="status-line ${last && last.ok && Date.now() - Date.parse(last.startedAt) < 2 * 86400000 ? 'ok' : 'attention'}"><span class="dot"></span><div><b>${!last ? 'The clean-up has not run yet' : last.ok ? `Last clean-up ${when(last.startedAt)}` : `The last clean-up failed (${when(last.startedAt)})`}</b>
+          <div class="small">${d.scheduled ? 'A scheduler runs it daily.' : 'No scheduler is set up yet (CRON_SECRET). Until then, run it from here.'}</div></div></div>
+        <section class="panel"><div class="panel-head"><h2>How long we keep things</h2><span class="small muted">Policy v${d.version}</span></div><div class="tbl"><table><thead><tr><th>Data</th><th>Kept for</th><th>What happens</th></tr></thead><tbody>
+          ${Object.keys(d.policy).map((k) => `<tr><td><b>${esc(LABEL[k] ?? k)}</b></td><td class="num">${d.policy[k]} ${unit(k)}</td><td class="small">${esc(d.info[k])}</td></tr>`).join('')}</tbody></table></div></section>
+        <section class="panel"><div class="panel-head"><h2>Recent runs</h2></div>${d.runs.length ? `<ul class="timeline">${d.runs.map((r: any) => { const total = Object.entries(r.result).filter(([k]) => k !== 'failed').reduce((a, [, v]) => a + Number(v), 0);
+          return `<li>${r.ok ? pill('done') : pill('failed')} ${n(total)} records removed or cleared<div class="small muted">${when(r.startedAt)} · ${r.trigger.startsWith('console') ? 'run from the console' : 'scheduled'} · ${Object.entries(r.result).filter(([, v]) => Number(v) > 0).map(([k, v]) => `${k} ${v}`).join(', ') || 'nothing old enough'}</div></li>`; }).join('')}</ul>` : '<div class="empty">No runs yet.</div>'}</section>
+      </div>`;
+      $('#runnow', el)?.addEventListener('click', () => ask({ title: 'Run the clean-up now?', intro: 'Removes everything older than the policy allows. Daily totals are kept.', confirm: 'Run now', run: (v) => post('/retention', { op: 'run', reason: v.reason }) }));
+      $('#editpol', el)?.addEventListener('click', () => ask({ title: 'Change how long we keep things', confirm: 'Save policy', intro: 'Shorter is more private. The limits come from what the console needs and the law (the audit log is kept at least 7 years).',
+        fields: Object.keys(d.policy).map((k) => ({ name: k, label: `${LABEL[k] ?? k} (${d.limits[k][0]} to ${d.limits[k][1]} ${unit(k)})`, type: 'number' as const, value: String(d.policy[k]) })),
+        run: (v) => post('/retention', { op: 'set', reason: v.reason, policy: Object.fromEntries(Object.keys(d.policy).map((k) => [k, Number(v[k])])) }) }));
+    },
+
     async approvals(el) {
       const { approvals } = await S.get<{ approvals: any[] }>('/admin/v1/approvals');
       const canDecide = can('approvals.decide');
@@ -372,7 +501,12 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
         <td>${esc(a.requestedByName ?? '')}${a.mine ? ' <span class="small muted">(you)</span>' : ''}<div class="small muted">${when(a.createdAt)}</div></td><td>${pill(a.status)}${a.status === 'pending' ? `<div class="small muted">expires ${when(a.expiresAt)}</div>` : ''}</td>
         <td>${a.status === 'pending' && canDecide ? (a.mine ? '<span class="small muted">Someone else must decide</span>' : `<div class="btns"><button class="btn small primary" data-yes="${esc(a.id)}">Approve</button><button class="btn small" data-no="${esc(a.id)}">Reject</button></div>`) : ''}</td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">No approval requests.</div>'}</section>`;
-      $$('[data-yes]', el).forEach((b) => (b.onclick = () => ask({ title: 'Approve this change?', intro: 'It goes live straight away. People will still have to confirm each payment on their phone.', confirm: 'Approve', danger: true,
+      const INTRO: Record<string, string> = {
+        enable_action_type: 'It goes live straight away. People will still have to confirm each payment on their phone.',
+        publish_prompt: 'This prompt becomes what every cloud reply is based on, within a minute. Read it in AI prompts & routing first. It can be rolled back in one step.',
+        emergency_access: 'They get 2 hours of access to what our servers hold about this person. Check the reason is a real emergency.',
+      };
+      $$('[data-yes]', el).forEach((b) => (b.onclick = () => ask({ title: 'Approve this change?', intro: INTRO[approvals.find((a) => a.id === b.dataset.yes)?.type] ?? 'It goes live straight away.', confirm: 'Approve', danger: true,
         run: (v) => post(`/approvals/${b.dataset.yes}`, { decision: 'approve', reason: v.reason }) })));
       $$('[data-no]', el).forEach((b) => (b.onclick = () => ask({ title: 'Reject this change?', confirm: 'Reject', run: (v) => post(`/approvals/${b.dataset.no}`, { decision: 'reject', reason: v.reason }) })));
     },
@@ -453,8 +587,12 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
   };
 
   async function userDetail(el: HTMLElement, id: string) {
-    const d = await S.get<any>(`/admin/v1/users/${encodeURIComponent(id)}`);
+    const [d, em] = await Promise.all([
+      S.get<any>(`/admin/v1/users/${encodeURIComponent(id)}`),
+      can('emergency.request') ? S.get<{ grants: any[]; pending: any[] }>(`/admin/v1/emergency?userId=${encodeURIComponent(id)}`) : Promise.resolve(null),
+    ]);
     const u = d.user;
+    const grant = em?.grants[0], waiting = em?.pending[0];
     const btn = (perm: Permission, action: string, label: string, danger = false, show = true) => (can(perm) && show ? `<button class="btn ${danger ? 'danger' : ''}" data-act="${action}">${esc(label)}</button>` : '');
     const lvl = d.trust.levels.find((l: any) => l.level === u.trustLevel);
     el.innerHTML = `<p><a href="#users">← All users</a></p>
@@ -482,6 +620,10 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
           </div>
           <p class="small muted">Nobody here can raise a trust level or skip the confirmations people see on their phone.</p></section>
         <section class="panel"><div class="panel-head"><h2>Staff notes</h2></div>${d.notes.length ? d.notes.map((x: any) => `<div class="todo"><div class="txt">${esc(x.note)}<div class="small muted">${when(x.createdAt)}</div></div></div>`).join('') : '<div class="empty">No notes.</div>'}</section>
+        ${em ? `<section class="panel"><div class="panel-head"><h2>Emergency access</h2>${grant ? pill('investigating', 'open now') : waiting ? pill('pending', 'waiting for approval') : ''}</div>
+          ${grant ? `<p class="small" style="margin-top:0">You can see what the server holds about this person until ${esc(new Date(grant.expiresAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }))}. Every view is logged, and they can see it in their data export.</p><div class="btns"><button class="btn danger solid" data-em-open="${esc(grant.id)}">Open emergency view</button><button class="btn" data-em-end="${esc(grant.id)}">End access now</button></div>`
+            : waiting ? `<p class="small" style="margin-top:0">Your request is waiting for another Super Admin. It expires ${when(waiting.expiresAt)}.</p>`
+            : `<p class="small muted" style="margin-top:0">Only for a real emergency, such as a safety threat or a legal order. Another Super Admin must approve; access lasts 2 hours and only reaches what our servers hold, never chats or memory on their phone.</p><button class="btn danger" data-em-req>Request emergency access</button>`}</section>` : ''}
         ${d.privacyRequests.length ? `<section class="panel"><div class="panel-head"><h2>Privacy requests</h2></div>${d.privacyRequests.map((r: any) => `<div class="todo"><div class="txt"><b>${esc(r.type)}</b><span class="small muted">due ${when(r.dueAt)}</span></div>${pill(r.status)}</div>`).join('')}</section>` : ''}
       </div></div>`;
     const ACT: Record<string, Partial<Ask>> = {
@@ -500,25 +642,64 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
     $('[data-priv]', el)?.addEventListener('click', () => ask({ title: 'Log a privacy request', confirm: 'Log it',
       fields: [{ name: 'type', label: 'They want', type: 'select', options: [['export', 'Copy of their data'], ['deletion', 'Delete their account'], ['correction', 'Correct their data'], ['consent_withdrawal', 'Withdraw consent']] }],
       run: (v) => post('/privacy', { userId: u.id, type: v.type, reason: v.reason }) }));
+    $('[data-em-req]', el)?.addEventListener('click', () => ask({ title: 'Request emergency access', danger: true, confirm: 'Send for approval',
+      intro: 'Use this only when someone may be harmed or the law requires it. A different Super Admin must approve within an hour. You alone get access, for 2 hours.',
+      blast: 'The person will see in their data export that Ugent staff opened their account, when, and why.',
+      reasonHint: 'What is happening, and why you need this data now (at least 20 characters). Include any case or police reference.',
+      run: (v) => post('/emergency', { userId: u.id, reason: v.reason }) }));
+    $('[data-em-end]', el)?.addEventListener('click', async (e) => {
+      try { const r = await post(`/emergency/${(e.currentTarget as HTMLElement).dataset.emEnd}`, { action: 'end' }); toast(r.message); await render(); } catch (x) { toast(x instanceof ApiError ? x.message : 'Something went wrong.', true); }
+    });
+    $('[data-em-open]', el)?.addEventListener('click', async (e) => {
+      try {
+        const x = await S.get<any>(`/admin/v1/emergency/${(e.currentTarget as HTMLElement).dataset.emOpen}`);
+        const list = (rows: string[], empty: string) => (rows.length ? `<ul class="timeline">${rows.join('')}</ul>` : `<p class="small muted">${empty}</p>`);
+        showInfo(`Emergency view: ${x.user?.name ?? u.id}`, `<div class="blast">Logged. Access ends ${esc(new Date(x.grant.expiresAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }))}. Don't copy anything out of this window.</div>
+          <dl class="kv" style="margin-top:14px"><dt>Full name</dt><dd>${esc(x.user?.name)}</dd><dt>Plan, status</dt><dd>${esc(planName(x.user?.plan ?? ''))} · ${esc(x.user?.status)}</dd><dt>Last seen</dt><dd>${when(x.user?.lastSeenAt)}</dd>
+          <dt>Connected</dt><dd>${x.connections.map((c: any) => esc(service(c.provider))).join(', ') || 'Nothing'}</dd></dl>
+          <h3 style="margin-top:16px">Plans</h3>${list(x.events.slice(0, 30).map((e2: any) => `<li>${esc(e2.title)}<div class="small muted">${esc(e2.date)} ${esc(e2.start)}${e2.location ? ` · ${esc(e2.location)}` : ''}</div></li>`), 'None on the server.')}
+          <h3>Tasks</h3>${list(x.tasks.slice(0, 30).map((t2: any) => `<li>${esc(t2.title)}<div class="small muted">${esc(t2.date)}${t2.done ? ' · done' : ''}</div></li>`), 'None on the server.')}
+          <h3>WhatsApp Business messages</h3>${list(x.whatsappBusiness.map((m: any) => `<li>${esc(m.text)}<div class="small muted">from ${esc(m.from)} · ${when(m.at)}</div></li>`), 'None.')}
+          <h3>Support</h3>${list(x.tickets.map((t2: any) => `<li>${esc(t2.message)}<div class="small muted">${esc(t2.topic)} · ${esc(t2.status)} · ${when(t2.createdAt)}</div></li>`), 'None.')}
+          ${x.shared.length ? `<h3>Shared with support</h3>${list(x.shared.map((m: any) => `<li>${esc(m.text)}<div class="small muted">${m.from === 'user' ? 'Them' : 'Ugent'}</div></li>`), '')}` : ''}
+          <div class="note plain small">${esc(x.notOnServer)}</div>`);
+      } catch (x) { toast(x instanceof ApiError ? x.message : 'Something went wrong.', true); await render(); }
+    });
   }
 
   async function ticketDetail(el: HTMLElement, id: string) {
     const d = await S.get<any>(`/admin/v1/tickets/${encodeURIComponent(id)}`);
-    const t = d.ticket, canReply = can('support.reply');
+    const t = d.ticket, canReply = can('support.reply') && !t.purged;
+    const via = CHANNEL[t.channel] ?? 'App';
+    const who = d.user?.name ?? (t.channel === 'app' ? 'a deleted user' : t.contact ?? 'someone');
+    const thread = [{ direction: 'in', body: t.message, createdAt: t.createdAt, delivery: 'received' }, ...(d.thread ?? [])];
+    const sendNote = t.channel === 'whatsapp'
+      ? (!d.channels?.whatsapp?.send ? 'WhatsApp sending is not set up: replies are saved but not sent.' : t.waWindowOpen ? 'They wrote in the last 24 hours, so WhatsApp lets you reply.' : 'Their last message was over 24 hours ago, so WhatsApp won\'t deliver a reply until they write again.')
+      : t.channel === 'email' ? (!d.channels?.email?.send ? 'Email sending is not set up: replies are saved but not sent.' : 'Your reply is emailed to them.') : 'They see your reply in the app, under Help.';
     el.innerHTML = `<p><a href="#support">← All tickets</a></p>
-      ${head(`${t.topic[0].toUpperCase()}${t.topic.slice(1)} from ${d.user?.name ?? 'a deleted user'}`, `<span class="mono">${esc(t.id)}</span> · received ${when(t.createdAt)} · ${t.assignedTo ? (t.assignedTo === me!.staff.id ? 'assigned to you' : 'assigned to a teammate') : 'not assigned'}`, `${pill(t.priority)}${pill(t.status)}`)}
+      ${head(`${t.topic[0].toUpperCase()}${t.topic.slice(1)} from ${who}`, `<span class="mono">${esc(t.id)}</span> · by ${esc(via)} · received ${when(t.createdAt)} · ${t.assignedTo ? (t.assignedTo === me!.staff.id ? 'assigned to you' : 'assigned to a teammate') : 'not assigned'}`, `${pill(t.priority)}${pill(t.status)}`)}
       <div class="row2"><div class="stack">
-        <section class="panel"><div class="panel-head"><h2>Their message</h2><span class="small muted">Personal details removed</span></div><p style="margin:0;white-space:pre-wrap">${esc(t.message)}</p>
-          ${t.contact ? `<p class="small muted">Contact: ${esc(t.contact)}</p>` : ''}</section>
-        <section class="panel"><div class="panel-head"><h2>Replies</h2></div>${d.replies.length ? `<ul class="timeline">${d.replies.map((r: any) => `<li style="white-space:pre-wrap">${esc(r.body)}<div class="small muted">${when(r.createdAt)}</div></li>`).join('')}</ul>` : '<div class="empty">No replies yet.</div>'}
-          ${canReply ? `<form id="rep" class="field"><label for="rb">Reply to them</label><textarea id="rb" placeholder="Plain words. Never ask for codes, PINs or passwords."></textarea><div class="btns" style="margin-top:8px"><button class="btn primary">Send reply</button></div></form>` : ''}</section>
+        <section class="panel"><div class="panel-head"><h2>Conversation</h2><span class="small muted">Personal details removed from their messages</span></div>
+          ${t.purged ? '<div class="note plain small">This conversation was removed by the clean-up after the ticket closed.</div>' : `<div class="thread">${thread.map((m: any) => `<div class="bubble ${m.direction === 'in' ? 'in' : 'out'}"><div style="white-space:pre-wrap">${esc(m.body)}</div>
+            <div class="meta">${m.direction === 'in' ? 'Them' : esc(m.by ?? 'Support')} · ${when(m.createdAt)}${m.direction === 'out' ? ` · <span class="${m.delivery === 'failed' || m.delivery === 'not_configured' ? 'warn-text' : ''}">${esc(DELIVERY[m.delivery] ?? m.delivery)}</span>` : ''}</div></div>`).join('')}</div>`}
+          ${canReply ? `<form id="rep" class="field"><label for="rb">Reply by ${esc(via)}</label><textarea id="rb" placeholder="Plain words. Never ask for codes, PINs or passwords."></textarea><div class="small muted">${esc(sendNote)}</div><div class="btns" style="margin-top:8px"><button class="btn primary">Send reply</button></div></form>` : ''}</section>
+        ${d.shared?.length ? `<section class="panel"><div class="panel-head"><h2>Shared by the user</h2>${pill('waiting', 'with consent')}</div>
+          <p class="small" style="margin-top:0">They chose to share ${d.shared.reduce((a: number, x: any) => a + x.items, 0)} chat messages with this ticket on ${esc(new Date(d.shared[0].consentAt).toLocaleString('en-GB'))}. They are stored encrypted and deleted after the ticket closes.</p>
+          ${can('content.view_shared') ? '<button class="btn" data-shared>Open shared messages</button><div class="small muted" style="margin-top:6px">Needs a reason. Opening is recorded in the audit log.</div>' : '<div class="small muted">Your role can\'t open shared content.</div>'}</section>` : ''}
       </div><div class="stack">
-        ${d.user ? `<section class="panel"><div class="panel-head"><h2>Person</h2>${can('users.view') ? `<a class="btn small" href="#users/${esc(d.user.id)}">Open account</a>` : ''}</div><dl class="kv"><dt>Name</dt><dd>${esc(d.user.name)}</dd><dt>Plan</dt><dd>${esc(planName(d.user.plan))}</dd><dt>Account</dt><dd>${pill(d.user.status)}</dd><dt>Language</dt><dd>${esc(LANG[d.user.lang] ?? d.user.lang)}</dd></dl></section>` : ''}
+        ${d.user ? `<section class="panel"><div class="panel-head"><h2>Person</h2>${can('users.view') ? `<a class="btn small" href="#users/${esc(d.user.id)}">Open account</a>` : ''}</div><dl class="kv"><dt>Name</dt><dd>${esc(d.user.name)}</dd><dt>Plan</dt><dd>${esc(planName(d.user.plan))}</dd><dt>Account</dt><dd>${pill(d.user.status)}</dd><dt>Language</dt><dd>${esc(LANG[d.user.lang] ?? d.user.lang)}</dd></dl></section>`
+          : `<section class="panel"><div class="panel-head"><h2>Contact</h2></div><dl class="kv"><dt>${esc(via)}</dt><dd class="mono">${esc(t.contact ?? 'removed')}</dd></dl><p class="small muted">Not linked to a Ugent account. Don't ask them for codes or passwords to "prove" who they are.</p></section>`}
         ${canReply ? `<section class="panel"><div class="panel-head"><h2>Ticket</h2></div><div class="stack" style="gap:8px">
           ${t.assignedTo !== me!.staff.id ? '<button class="btn" data-mine>Take this ticket</button>' : ''}
           <button class="btn" data-status>Change status</button><button class="btn" data-prio>Change priority</button></div></section>` : ''}
-        <section class="panel"><div class="panel-head"><h2>Their recent activity</h2></div>${d.activity.length ? `<ul class="timeline">${d.activity.map((e: any) => `<li>${esc(e.summary)} ${pill(e.status)}<div class="small muted">${when(e.at)}</div></li>`).join('')}</ul>` : '<div class="empty">None.</div>'}</section>
+        ${d.user ? `<section class="panel"><div class="panel-head"><h2>Their recent activity</h2></div>${d.activity.length ? `<ul class="timeline">${d.activity.map((e: any) => `<li>${esc(e.summary)} ${pill(e.status)}<div class="small muted">${when(e.at)}</div></li>`).join('')}</ul>` : '<div class="empty">None.</div>'}</section>` : ''}
       </div></div>`;
+    $('[data-shared]', el)?.addEventListener('click', () => ask({ title: 'Open what they shared?', intro: 'Only to help with this ticket. Codes, card numbers, phone numbers and emails stay hidden.', confirm: 'Open', reasonHint: 'e.g. "Checking what Ugent did with the meeting they mention"',
+      run: async (v) => {
+        const r = await S.post<{ items: { from: string; text: string }[] }>(`/admin/v1/tickets/${encodeURIComponent(t.id)}/shared`, { reason: v.reason });
+        setTimeout(() => showInfo('Shared chat messages', `<p class="small muted">Opened by you just now. This is in the audit log.</p><div class="thread">${r.items.map((m) => `<div class="bubble ${m.from === 'user' ? 'in' : 'out'}"><div style="white-space:pre-wrap">${esc(m.text)}</div><div class="meta">${m.from === 'user' ? 'Them' : 'Ugent'}</div></div>`).join('')}</div>`), 0);
+        return { ok: true, message: '' };
+      } }));
     const p = (body: unknown) => post(`/tickets/${encodeURIComponent(t.id)}`, body);
     $('#rep', el)?.addEventListener('submit', async (e) => {
       e.preventDefault();

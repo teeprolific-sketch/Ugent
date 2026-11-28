@@ -3,7 +3,7 @@
  * access keys, roles, reasons, approvals that need a second person, and an audit entry for every change.
  * Nothing here touches real users. */
 import type { Permission, StaffRole } from '@ugent/core/admin';
-import { ACTION_TYPES, KILL_TARGETS, PERMISSIONS, staffCan, STAFF_ROLES, TRUST_LEVELS } from '@ugent/core/admin';
+import { ACTION_TYPES, CHAT_MODELS, DEFAULT_RETENTION, DEFAULT_ROUTING, EFFORTS, KILL_TARGETS, PERMISSIONS, PROMPT_LIMITS, RETENTION_INFO, RETENTION_LIMITS, ROUTING_LIMITS, staffCan, STAFF_ROLES, TRUST_LEVELS } from '@ugent/core/admin';
 import { maskEmail, maskPhone, redactText } from '@ugent/core/redact';
 import { ApiError, type Transport } from './api';
 
@@ -65,18 +65,29 @@ const events = [
   EV('u_5r8t3k', 'call', 'blocked', 'server', 'Call a contact', 120, 'TRUST_LEVEL'),
 ];
 
-interface Ticket { id: string; userId: string; topic: string; message: string; contact: string | null; status: string; priority: string; assignedTo: string | null; createdAt: string; replies: { id: string; staffId: string; body: string; createdAt: string }[] }
+interface Msg { id: string; direction: 'in' | 'out'; delivery: string; staffId: string | null; body: string; createdAt: string }
+interface Ticket { id: string; userId: string | null; channel: 'app' | 'whatsapp' | 'email'; topic: string; message: string; contact: string | null; status: string; priority: string; assignedTo: string | null;
+  createdAt: string; lastInboundAt: string | null; purged: boolean; thread: Msg[]; shared: { role: string; text: string }[] | null; consentAt: string | null }
+const T0 = { purged: false, shared: null, consentAt: null, thread: [] as Msg[] };
 const tickets: Ticket[] = [
-  { id: 's_t1042', userId: 'u_8f3k2a', topic: 'problem', message: 'Ugent moved my 4pm meeting with Kemi without asking me. Call me on 0803 123 4567 if you need to. – Adaeze', contact: '+2348031234567', status: 'open', priority: 'high', assignedTo: null, createdAt: ago(40 * 60000), replies: [] },
-  { id: 's_t1041', userId: 'u_7c1x4p', topic: 'problem', message: 'Gmail summary stopped showing in my brief since yesterday. My email is musa@adamafoods.ng', contact: 'musa@adamafoods.ng', status: 'open', priority: 'normal', assignedTo: null, createdAt: ago(5 * H), replies: [] },
-  { id: 's_t1039', userId: 'u_9h2w6n', topic: 'question', message: 'How do I cancel Pro? I was charged on my card ending 4111 1111 1111 1111', contact: null, status: 'waiting', priority: 'low', assignedTo: 'st_bola', createdAt: ago(2 * D), replies: [{ id: 'tm_1', staffId: 'st_bola', body: 'You can cancel in Google Play > Subscriptions. Your Pro stays on until the end of the month.', createdAt: ago(D) }] },
-  { id: 's_t1036', userId: 'u_2m9q7d', topic: 'idea', message: 'Voice doesn\'t understand my Yoruba when I speak fast.', contact: null, status: 'open', priority: 'normal', assignedTo: null, createdAt: ago(3 * D), replies: [] },
+  { ...T0, id: 's_t1044', userId: null, channel: 'whatsapp', topic: 'question', message: 'Good evening. Ugent no dey send my morning brief again since Monday. My number na 0809 111 2233', contact: '2348091112233', status: 'open', priority: 'normal', assignedTo: null,
+    createdAt: ago(3 * H), lastInboundAt: ago(2 * H), thread: [{ id: 'tm_w1', direction: 'in', delivery: 'received', staffId: null, body: 'I don update the app, still the same', createdAt: ago(2 * H) }] },
+  { ...T0, id: 's_t1042', userId: 'u_8f3k2a', channel: 'app', topic: 'problem', message: 'Ugent moved my 4pm meeting with Kemi without asking me. Call me on 0803 123 4567 if you need to. – Adaeze', contact: '+2348031234567', status: 'open', priority: 'high', assignedTo: null,
+    createdAt: ago(40 * 60000), lastInboundAt: ago(40 * 60000), consentAt: ago(40 * 60000),
+    shared: [{ role: 'user', text: 'Move my 4pm with Kemi to tomorrow' }, { role: 'assistant', text: 'Done. I moved "Supplier call with Kemi" to tomorrow at 4:00 PM.' }, { role: 'user', text: 'No I meant the 4pm TOMORROW, not today. The OTP from my bank is 482193, ignore that' }] },
+  { ...T0, id: 's_t1043', userId: null, channel: 'email', topic: 'question', message: 'Invoice for Team plan\n\nPlease can you send an invoice with our company name for the Team plan? We pay by bank transfer. Kemi Adewale, kemi.adewale@gmail.com', contact: 'kemi.adewale@gmail.com', status: 'open', priority: 'normal', assignedTo: null,
+    createdAt: ago(6 * H), lastInboundAt: ago(6 * H) },
+  { ...T0, id: 's_t1041', userId: 'u_7c1x4p', channel: 'app', topic: 'problem', message: 'Gmail summary stopped showing in my brief since yesterday. My email is musa@adamafoods.ng', contact: 'musa@adamafoods.ng', status: 'open', priority: 'normal', assignedTo: null, createdAt: ago(5 * H), lastInboundAt: ago(5 * H) },
+  { ...T0, id: 's_t1039', userId: 'u_9h2w6n', channel: 'app', topic: 'question', message: 'How do I cancel Pro? I was charged on my card ending 4111 1111 1111 1111', contact: null, status: 'waiting', priority: 'low', assignedTo: 'st_bola', createdAt: ago(2 * D), lastInboundAt: ago(2 * D),
+    thread: [{ id: 'tm_1', direction: 'out', delivery: 'app', staffId: 'st_bola', body: 'You can cancel in Google Play > Subscriptions. Your Pro stays on until the end of the month.', createdAt: ago(D) }] },
+  { ...T0, id: 's_t1036', userId: 'u_2m9q7d', channel: 'app', topic: 'idea', message: 'Voice doesn\'t understand my Yoruba when I speak fast.', contact: null, status: 'open', priority: 'normal', assignedTo: null, createdAt: ago(3 * D), lastInboundAt: ago(3 * D) },
 ];
+const CHANNELS = { whatsapp: { receive: true, send: true }, email: { receive: true, send: true } };
 const kills: { id: string; targetType: string; targetKey: string; reason: string; setBy: string; clearedBy: string | null; clearedAt: string | null; createdAt: string }[] = [
   { id: 'ks_old1', targetType: 'integration', targetKey: 'googleMaps', reason: 'Maps quota ran out', setBy: 'st_sani', clearedBy: 'st_sani', clearedAt: ago(5 * D), createdAt: ago(5 * D + 3 * H) },
 ];
 const enabled = new Set<string>();
-const approvals: { id: string; type: string; payload: { key: string }; summary: string; reason: string; requestedBy: string; decidedBy: string | null; status: string; decisionReason: string | null; expiresAt: string; decidedAt: string | null; createdAt: string }[] = [
+const approvals: { id: string; type: string; payload: any; summary: string; reason: string; requestedBy: string; decidedBy: string | null; status: string; decisionReason: string | null; expiresAt: string; decidedAt: string | null; createdAt: string }[] = [
   { id: 'ap_31', type: 'enable_action_type', payload: { key: 'buyAirtime' }, summary: 'Switch on "Buy airtime or data" (high risk)', reason: 'Beta test with 12 staff accounts', requestedBy: 'st_tolu', decidedBy: null, status: 'pending', decisionReason: null, expiresAt: ahead(41 * H), decidedAt: null, createdAt: ago(7 * H) },
 ];
 const privacy = [
@@ -105,6 +116,40 @@ const daily = Array.from({ length: 14 }, (_, i) => {
   const requests = 15000 + Math.round(Math.sin(i / 2) * 2500 + i * 300);
   return { day: d, requests, tokensIn: requests * 2240, tokensOut: requests * 370, users: Math.round(requests / 4.6) };
 });
+
+const BUILT_IN = `You are Ugent, a personal assistant made by Me AI for people living and working in Africa, mainly Nigeria.
+You help one person run their day: plans, tasks, focus time, and the disruptions of daily life such as traffic ("go-slow"), power cuts ("NEPA", "light don go"), family needs and irregular work.
+
+Write like a calm, practical friend. Keep replies short: one to three sentences that fit on a phone screen. No markdown, no lists, no emoji.
+Reply in the user's chosen language (given in each message): English, Nigerian Pidgin, Yoruba, Igbo, Hausa or French.
+
+You can propose actions. The app shows each one to the user, who confirms it before anything changes.
+If a message the user shares looks like a scam (requests for OTP, PIN or BVN, fees to release money), warn them plainly.`;
+const V1 = BUILT_IN.replace('warn them plainly.', 'warn them plainly. In Pidgin, say "Abeg no send am, na scam."');
+const V2 = V1.replace('Keep replies short: one to three sentences', 'Keep replies short: one or two sentences').replace('who confirms it before anything changes.', 'who confirms it before anything changes.\nBefore moving a plan that involves another person, ask first.');
+const V3 = V2.replace('Write like a calm, practical friend.', 'Write like a calm, practical friend. On the first message of the day, greet the person in their language.');
+const promptVersions = [
+  { id: 'pv_3', version: 3, text: V3, note: 'Greet in their language on the first message of the day', status: 'draft', createdBy: 'st_kemi', approvalId: null as string | null, publishedAt: null as string | null, createdAt: ago(5 * H) },
+  { id: 'pv_2', version: 2, text: V2, note: 'Shorter replies; ask before moving plans with other people', status: 'live', createdBy: 'st_kemi', approvalId: 'ap_20', publishedAt: ago(6 * D) as string | null, createdAt: ago(7 * D) },
+  { id: 'pv_1', version: 1, text: V1, note: 'Scam warning in Pidgin', status: 'retired', createdBy: 'st_kemi', approvalId: 'ap_12', publishedAt: ago(20 * D) as string | null, createdAt: ago(21 * D) },
+];
+const routingHistory = [
+  { version: 2, value: { ...DEFAULT_ROUTING }, reason: 'Back to Opus: Sonnet missed some Pidgin', by: 'Kemi Danjuma', at: ago(9 * D) },
+  { version: 1, value: { ...DEFAULT_ROUTING, model: 'claude-sonnet-5-5' }, reason: 'Trying a faster model for chat', by: 'Kemi Danjuma', at: ago(12 * D) },
+];
+let routing = { ...DEFAULT_ROUTING };
+const errorGroups = [
+  { fingerprint: 'fp_chat1', source: 'app', name: 'TypeError', place: '/(tabs)/chat', frames: ['chat.tsx:212', 'useRunActions.ts:31', 'actions.ts:58'], message: null as string | null, status: 'open', count: 37, lastVersion: '1.4.0', firstSeen: ago(7 * H), lastSeen: ago(12 * 60000), resolvedBy: null as string | null, resolvedAt: null as string | null, fatal: 4 },
+  { fingerprint: 'fp_sync1', source: 'api', name: 'PostgresError 40P01', place: 'POST /api/sync', frames: ['sync.ts:88', 'route.ts:41'], message: 'deadlock detected', status: 'open', count: 212, lastVersion: null, firstSeen: ago(16 * D), lastSeen: ago(50 * 60000), resolvedBy: null, resolvedAt: null, fatal: 0 },
+  { fingerprint: 'fp_maps1', source: 'api', name: 'Error', place: 'GET /api/maps/eta', frames: ['maps.ts:44'], message: 'Google Maps answered # for a route request', status: 'resolved', count: 940, lastVersion: null, firstSeen: ago(6 * D), lastSeen: ago(5 * D), resolvedBy: 'st_sani', resolvedAt: ago(5 * D), fatal: 0 },
+  { fingerprint: 'fp_net1', source: 'app', name: 'NetworkError', place: '/(tabs)/index', frames: ['sync.ts:120'], message: null, status: 'ignored', count: 5120, lastVersion: '1.4.0', firstSeen: ago(30 * D), lastSeen: ago(3 * 60000), resolvedBy: 'st_sani', resolvedAt: ago(25 * D), fatal: 0 },
+];
+const errorHours = Array.from({ length: 24 }, (_, i) => Math.round(6 + 4 * Math.sin(i / 3) + (i > 16 ? 9 : 0)));
+let retention = { ...DEFAULT_RETENTION };
+let retentionVersion = 1;
+const runs = [0, 1, 2].map((i) => ({ id: `jr_${i}`, job: 'retention', trigger: 'schedule', ok: true, startedAt: ago(i * D + 3 * H), finishedAt: ago(i * D + 3 * H - 40000),
+  result: { actionEvents: 4100 + i * 230, usageRecords: 15200 - i * 400, waInbox: 31, errorEvents: 640, staffSessions: 3, ticketsCleared: 2 - Math.min(i, 2), sharedContent: i === 0 ? 1 : 0, accessGrants: 0, auditLog: 0 } }));
+const grants: { id: string; staffId: string; userId: string; reason: string; expiresAt: string; revoked: boolean }[] = [];
 
 /* ---------- Pretend server ---------- */
 const sessions = new Map<string, string>(); // token → key id
@@ -162,6 +207,8 @@ const routes: [string, RegExp, Handler][] = [
     if (open.killSwitches) attention.push({ level: 'warning', title: `${open.killSwitches} kill switch${open.killSwitches > 1 ? 'es are' : ' is'} on`, detail: 'Some things Ugent normally does are paused.', go: 'controls' });
     if (open.approvals) attention.push({ level: 'warning', title: `${open.approvals} approval${open.approvals > 1 ? 's' : ''} waiting`, detail: 'Changes that need a second person.', go: 'approvals' });
     if (open.privacyRequests) attention.push({ level: 'warning', title: `${open.privacyRequests} privacy request${open.privacyRequests > 1 ? 's' : ''} open`, detail: `Next one due ${privacy.filter((p) => p.status === 'open').sort((a, b) => a.dueAt.localeCompare(b.dueAt))[0]?.dueAt.slice(0, 10) ?? ''}`, go: 'privacy' });
+    const newErrors = errorGroups.filter((g) => g.status === 'open' && Date.now() - Date.parse(g.firstSeen) < D).length;
+    if (newErrors) attention.push({ level: 'warning', title: `${newErrors} new error${newErrors > 1 ? 's' : ''} today`, detail: 'Errors that had not happened before.', go: 'errors' });
     if (open.tickets) attention.push({ level: 'info', title: `${open.tickets} support ticket${open.tickets > 1 ? 's' : ''} open`, detail: 'Users waiting for a reply.', go: 'support' });
     return { people: TOTALS, usage: { chatsToday: TOTALS.chatsToday, aiRequests24h: today.requests, tokensIn24h: today.tokensIn, tokensOut24h: today.tokensOut, costUsd24h: costOf(today.tokensIn, today.tokensOut) },
       actions: { last24h: by, successRate: by.executed / (by.executed + by.failed) }, open, attention };
@@ -253,38 +300,198 @@ const routes: [string, RegExp, Handler][] = [
     if (a.status !== 'pending') fail(409, 'This request has already been decided.', 'conflict');
     if (a.requestedBy === who.s.id) fail(403, 'You made this request, so someone else must approve it.', 'own_request');
     a.status = body.decision === 'approve' ? 'approved' : 'rejected'; a.decidedBy = who.s.id; a.decisionReason = reason; a.decidedAt = new Date().toISOString();
-    if (a.status === 'approved') enabled.add(a.payload.key);
-    log(who, `approval.${body.decision}`, 'approval', a.id, reason, { status: 'pending' }, { status: a.status, payload: a.payload });
-    return { ok: true, message: a.status === 'approved' ? 'Approved. The change is live.' : 'Rejected.' };
+    if (a.status === 'approved' && a.type === 'enable_action_type') enabled.add(a.payload.key);
+    if (a.type === 'publish_prompt') {
+      const v = promptVersions.find((x) => x.id === a.payload.promptId)!;
+      if (a.status === 'approved') { promptVersions.forEach((x) => { if (x.status === 'live') x.status = 'retired'; }); v.status = 'live'; v.publishedAt = new Date().toISOString(); }
+      else { v.status = 'draft'; }
+    }
+    if (a.status === 'approved' && a.type === 'emergency_access') grants.push({ id: id('ag'), staffId: a.requestedBy, userId: a.payload.userId, reason: a.reason, expiresAt: ahead(2 * H), revoked: false });
+    log(who, `approval.${body.decision}`, 'approval', a.id, reason, { status: 'pending' }, { status: a.status, type: a.type, payload: a.payload });
+    const done = a.type === 'emergency_access' ? 'Approved. They have access for 2 hours, and every view is logged.' : a.type === 'publish_prompt' ? 'Approved. The new prompt is live; chat uses it within a minute.' : 'Approved. The change is live.';
+    return { ok: true, message: a.status === 'approved' ? done : a.type === 'publish_prompt' ? 'Rejected. The prompt is back to a draft.' : 'Rejected.' };
   }],
   ['GET', /^\/tickets$/, ({ token }) => {
     auth(token, 'support.view');
-    return { tickets: tickets.map((t) => { const u = users.find((x) => x.id === t.userId)!;
-      return { id: t.id, userId: t.userId, userName: maskName(u.name), plan: u.plan, topic: t.topic, status: t.status, priority: t.priority, assignedTo: t.assignedTo, preview: redactText(t.message, u.name.split(' ')).slice(0, 140), createdAt: t.createdAt }; }) };
+    return { channels: CHANNELS, tickets: tickets.map((t) => { const u = users.find((x) => x.id === t.userId);
+      const masked = t.contact ? (t.contact.includes('@') ? maskEmail(t.contact) : maskPhone('+' + t.contact.replace(/^\+/, ''))) : 'Unknown';
+      return { id: t.id, userId: t.userId, userName: u ? maskName(u.name) : t.channel === 'app' ? 'Deleted user' : masked, plan: u?.plan ?? null, channel: t.channel, topic: t.topic, status: t.status, priority: t.priority, assignedTo: t.assignedTo,
+        preview: t.purged ? '(removed after the ticket closed)' : redactText(t.message, u?.name.split(' ') ?? []).slice(0, 140), messages: 1 + t.thread.filter((m) => m.direction === 'in').length, hasShared: !!t.shared, createdAt: t.createdAt }; }) };
   }],
   ['GET', /^\/tickets\/([^/]+)$/, ({ token, params }) => {
     auth(token, 'support.view');
     const t = tickets.find((x) => x.id === params[0]) ?? fail(404, 'No such ticket.', 'not_found');
-    const u = users.find((x) => x.id === t.userId)!;
-    return { ticket: { id: t.id, topic: t.topic, status: t.status, priority: t.priority, assignedTo: t.assignedTo, createdAt: t.createdAt, message: redactText(t.message, u.name.split(' ')),
-      contact: t.contact ? (t.contact.includes('@') ? maskEmail(t.contact) : maskPhone(t.contact)) : null },
-      user: { id: u.id, name: maskName(u.name), plan: u.plan, status: u.status, lang: u.lang }, replies: t.replies, activity: events.filter((e) => e.userId === u.id).slice(0, 8) };
+    const u = users.find((x) => x.id === t.userId);
+    const names = u?.name.split(' ') ?? [];
+    return { ticket: { id: t.id, topic: t.topic, status: t.status, priority: t.priority, assignedTo: t.assignedTo, createdAt: t.createdAt, channel: t.channel, purged: t.purged,
+      message: t.purged ? '(removed after the ticket closed)' : redactText(t.message, names),
+      contact: t.contact ? (t.contact.includes('@') ? maskEmail(t.contact) : maskPhone('+' + t.contact.replace(/^\+/, ''))) : null,
+      waWindowOpen: t.channel === 'whatsapp' && !!t.lastInboundAt && Date.now() - Date.parse(t.lastInboundAt) < D },
+      user: u ? { id: u.id, name: maskName(u.name), plan: u.plan, status: u.status, lang: u.lang } : null,
+      thread: t.thread.map((m) => ({ ...m, body: m.direction === 'in' ? redactText(m.body, names) : m.body, by: m.staffId ? nameOf(m.staffId) : null })),
+      replies: t.thread.filter((m) => m.direction === 'out'),
+      shared: t.shared ? [{ id: 'sc_' + t.id, kind: 'chat_messages', items: t.shared.length, consentAt: t.consentAt }] : [],
+      channels: CHANNELS, activity: u ? events.filter((e) => e.userId === u.id).slice(0, 8) : [] };
+  }],
+  ['POST', /^\/tickets\/([^/]+)\/shared$/, ({ token, params, body }) => {
+    const who = auth(token, 'content.view_shared');
+    const reason = reasonOf(body);
+    const t = tickets.find((x) => x.id === params[0]) ?? fail(404, 'No such ticket.', 'not_found');
+    if (!t.shared) fail(404, 'Nothing was shared with this ticket, or it has been removed.', 'not_found');
+    log(who, 'content.view_shared', 'ticket', t.id, reason, null, { items: t.shared!.length });
+    return { items: t.shared!.map((m) => ({ from: m.role === 'user' ? 'user' : 'Ugent', text: redactText(m.text, []) })), consentAt: t.consentAt };
   }],
   ['POST', /^\/tickets\/([^/]+)$/, ({ token, params, body }) => {
     const who = auth(token, 'support.reply');
     const t = tickets.find((x) => x.id === params[0]) ?? fail(404, 'No such ticket.', 'not_found');
     if (body.action === 'reply') {
       if (!String(body.body ?? '').trim()) fail(400, 'Write the reply.', 'invalid');
-      t.replies.push({ id: id('tm'), staffId: who.s.id, body: String(body.body).trim(), createdAt: new Date().toISOString() });
-      if (t.status === 'open') t.status = 'waiting';
-      log(who, 'ticket.reply', 'ticket', t.id, 'Replied to the user');
-      return { ok: true, message: 'Reply sent. The ticket now waits for the user.' };
+      if (t.purged) fail(409, 'This conversation was removed after the ticket closed. Ask the user to write again.', 'purged');
+      const windowShut = t.channel === 'whatsapp' && (!t.lastInboundAt || Date.now() - Date.parse(t.lastInboundAt) > D);
+      const delivery = t.channel === 'app' ? 'app' : windowShut ? 'failed' : 'sent';
+      t.thread.push({ id: id('tm'), direction: 'out', delivery, staffId: who.s.id, body: String(body.body).trim(), createdAt: new Date().toISOString() });
+      if (t.status === 'open' && delivery !== 'failed') t.status = 'waiting';
+      log(who, 'ticket.reply', 'ticket', t.id, `Replied by ${t.channel}`, null, { delivery });
+      const message = delivery === 'app' ? 'Reply sent. The user sees it in the app\'s Help screen.' : delivery === 'sent' ? `Reply sent by ${t.channel === 'email' ? 'email' : 'WhatsApp'}.`
+        : 'WhatsApp only allows replies within 24 hours of their last message. Ask them to message again, or reply another way.';
+      return { ok: delivery !== 'failed', delivery, message };
     }
     if (body.action === 'assign_me') { t.assignedTo = who.s.id; log(who, 'ticket.assign', 'ticket', t.id, 'Took the ticket'); return { ok: true, message: 'Assigned to you.' }; }
     const reason = reasonOf(body);
     if (body.action === 'status') { const b = t.status; t.status = body.status; log(who, 'ticket.status', 'ticket', t.id, reason, { status: b }, { status: t.status }); }
     if (body.action === 'priority') { const b = t.priority; t.priority = body.priority; log(who, 'ticket.priority', 'ticket', t.id, reason, { priority: b }, { priority: t.priority }); }
     return { ok: true, message: 'Ticket updated.' };
+  }],
+  ['GET', /^\/prompts$/, ({ token }) => {
+    auth(token, 'prompts.view');
+    const live = promptVersions.find((v) => v.status === 'live');
+    return { live: live ? { version: live.version, text: live.text } : { version: 0, text: BUILT_IN }, builtIn: { version: 0, text: BUILT_IN },
+      versions: promptVersions.map((v) => ({ ...v, createdByName: nameOf(v.createdBy) })),
+      routing: { ...routing, version: routingHistory[0]?.version ?? 0 }, routingHistory,
+      models: CHAT_MODELS, efforts: EFFORTS, limits: { prompt: PROMPT_LIMITS, routing: ROUTING_LIMITS }, defaults: DEFAULT_ROUTING };
+  }],
+  ['POST', /^\/prompts$/, ({ token, body }) => {
+    const who = auth(token, 'prompts.edit');
+    if (body.op === 'draft') {
+      const text = String(body.text ?? '').trim();
+      if (text.length < PROMPT_LIMITS.min || text.length > PROMPT_LIMITS.max) fail(400, `text: the prompt must be ${PROMPT_LIMITS.min} to ${PROMPT_LIMITS.max} characters.`, 'invalid');
+      if (String(body.note ?? '').trim().length < 5) fail(400, 'note: say what changed (at least 5 characters).', 'invalid');
+      const version = Math.max(0, ...promptVersions.map((v) => v.version)) + 1;
+      promptVersions.unshift({ id: id('pv'), version, text, note: String(body.note).trim(), status: 'draft', createdBy: who.s.id, approvalId: null, publishedAt: null, createdAt: new Date().toISOString() });
+      log(who, 'prompt.draft', 'prompt', `v${version}`, String(body.note).trim(), null, { version, length: text.length });
+      return { ok: true, version, message: `Draft v${version} saved. Ask for it to go live when you're happy with it.` };
+    }
+    const reason = reasonOf(body);
+    if (body.op === 'request_publish' || body.op === 'discard') {
+      const v = promptVersions.find((x) => x.id === body.id) ?? fail(404, 'No such prompt version.', 'not_found');
+      if (v.status !== 'draft') fail(409, 'Only drafts can be sent for approval or discarded.', 'conflict');
+      if (body.op === 'discard') { v.status = 'rejected'; log(who, 'prompt.discard', 'prompt', `v${v.version}`, reason); return { ok: true, message: 'Draft discarded.' }; }
+      const ap = { id: id('ap'), type: 'publish_prompt', payload: { promptId: v.id, version: v.version }, summary: `Make system prompt v${v.version} live ("${v.note}")`, reason, requestedBy: who.s.id, decidedBy: null, status: 'pending', decisionReason: null, expiresAt: ahead(48 * H), decidedAt: null, createdAt: new Date().toISOString() };
+      approvals.unshift(ap); v.status = 'pending'; v.approvalId = ap.id;
+      log(who, 'approval.request', 'prompt', `v${v.version}`, reason, null, { approvalId: ap.id });
+      return { ok: true, id: ap.id, message: 'Sent for approval. A Super Admin other than you must approve it within 48 hours.' };
+    }
+    if (body.op === 'rollback') {
+      const target = Number(body.version);
+      const live = promptVersions.find((x) => x.status === 'live');
+      if ((live?.version ?? 0) === target) fail(409, 'That version is already live.', 'conflict');
+      const v = promptVersions.find((x) => x.version === target && x.publishedAt);
+      if (target !== 0 && !v) fail(400, 'You can only roll back to a version that was live before.', 'invalid');
+      if (live) live.status = 'retired';
+      if (v) { v.status = 'live'; v.publishedAt = new Date().toISOString(); }
+      log(who, 'prompt.rollback', 'prompt', `v${target}`, reason, { live: live?.version ?? 0 }, { live: target });
+      return { ok: true, message: `Rolled back to ${target === 0 ? 'the built-in prompt' : `v${target}`}. Chat uses it within a minute.` };
+    }
+    const r = body.routing ?? {};
+    if (!CHAT_MODELS.some((m) => m.id === r.model)) fail(400, 'routing.model: pick one of the listed models.', 'invalid');
+    if (!(r.maxTokens >= ROUTING_LIMITS.maxTokens[0] && r.maxTokens <= ROUTING_LIMITS.maxTokens[1])) fail(400, `routing.maxTokens: ${ROUTING_LIMITS.maxTokens[0]} to ${ROUTING_LIMITS.maxTokens[1]}.`, 'invalid');
+    if (!(r.timeoutMs >= ROUTING_LIMITS.timeoutMs[0] && r.timeoutMs <= ROUTING_LIMITS.timeoutMs[1])) fail(400, `routing.timeoutMs: ${ROUTING_LIMITS.timeoutMs[0] / 1000} to ${ROUTING_LIMITS.timeoutMs[1] / 1000} seconds.`, 'invalid');
+    const before = routing;
+    routing = { model: r.model, effort: r.effort, maxTokens: r.maxTokens, timeoutMs: r.timeoutMs, cloudEnabled: !!r.cloudEnabled };
+    routingHistory.unshift({ version: (routingHistory[0]?.version ?? 0) + 1, value: { ...routing }, reason, by: who.s.name, at: new Date().toISOString() });
+    log(who, 'config.chat_routing', 'config', 'chat_routing', reason, before, routing);
+    return { ok: true, message: 'Routing saved as a new version. Chat uses it within a minute; the on-phone assistant still answers whenever the cloud can\'t.' };
+  }],
+  ['GET', /^\/errors$/, ({ token, q }) => {
+    auth(token, 'errors.view');
+    const st = q.get('status');
+    const hourly = errorHours.map((n, i) => ({ h: new Date(Date.now() - (23 - i) * H).toISOString().slice(0, 13), n }));
+    return { groups: errorGroups.filter((g) => !st || g.status === st).map((g) => ({ ...g, last24h: Date.now() - Date.parse(g.lastSeen) < D ? Math.max(1, Math.round(g.count / 10)) : 0, fatal24h: g.fatal,
+      isNew: Date.now() - Date.parse(g.firstSeen) < D, resolvedByName: nameOf(g.resolvedBy) })), hourly };
+  }],
+  ['POST', /^\/errors\/([^/]+)$/, ({ token, params, body }) => {
+    const who = auth(token, 'errors.manage');
+    const reason = reasonOf(body);
+    const g = errorGroups.find((x) => x.fingerprint === params[0]) ?? fail(404, 'No such error.', 'not_found');
+    const before = g.status;
+    g.status = body.action === 'resolve' ? 'resolved' : body.action === 'ignore' ? 'ignored' : 'open';
+    g.resolvedBy = g.status === 'open' ? null : who.s.id; g.resolvedAt = g.status === 'open' ? null : new Date().toISOString();
+    log(who, `error.${body.action}`, 'error', g.fingerprint, reason, { status: before }, { status: g.status });
+    return { ok: true, message: g.status === 'resolved' ? 'Marked resolved. It opens again if it happens again.' : g.status === 'ignored' ? 'Ignored. It stays out of Home.' : 'Opened again.' };
+  }],
+  ['GET', /^\/retention$/, ({ token }) => {
+    auth(token, 'retention.view');
+    return { policy: retention, version: retentionVersion, defaults: DEFAULT_RETENTION, limits: RETENTION_LIMITS, info: RETENTION_INFO, runs, scheduled: true };
+  }],
+  ['POST', /^\/retention$/, ({ token, body }) => {
+    const who = auth(token, 'retention.configure');
+    const reason = reasonOf(body);
+    if (body.op === 'run') {
+      const result = { actionEvents: 120 + Math.round(Math.random() * 80), usageRecords: 410, waInbox: 2, errorEvents: 35, staffSessions: 1, ticketsCleared: 0, sharedContent: 0, accessGrants: 0, auditLog: 0 };
+      const run = { id: id('jr'), job: 'retention', trigger: `console:${who.s.id}`, ok: true, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), result };
+      runs.unshift(run);
+      log(who, 'retention.run', 'job', run.id, reason, null, result);
+      const total = Object.values(result).reduce((a, b) => a + b, 0);
+      return { ok: true, result, message: `Clean-up finished: ${total} old records removed or cleared.` };
+    }
+    const next = { ...retention };
+    for (const [k, [lo, hi]] of Object.entries(RETENTION_LIMITS) as [keyof typeof retention, [number, number]][]) {
+      const v = Number(body.policy?.[k]);
+      if (!Number.isInteger(v) || v < lo || v > hi) fail(400, `policy.${k}: ${lo} to ${hi}.`, 'invalid');
+      next[k] = v;
+    }
+    log(who, 'config.retention', 'config', 'retention', reason, retention, next);
+    retention = next; retentionVersion++;
+    return { ok: true, message: 'Saved as a new version. The next clean-up uses it.' };
+  }],
+  ['GET', /^\/emergency$/, ({ token, q }) => {
+    const { s: me } = auth(token, 'emergency.request');
+    const uid = q.get('userId');
+    return { grants: grants.filter((g) => g.staffId === me.id && !g.revoked && Date.parse(g.expiresAt) > Date.now() && (!uid || g.userId === uid)).map(({ id: gid, userId, expiresAt, reason }) => ({ id: gid, userId, expiresAt, reason })),
+      pending: approvals.filter((a) => a.type === 'emergency_access' && a.status === 'pending' && a.requestedBy === me.id && (!uid || a.payload.userId === uid)).map((a) => ({ id: a.id, userId: a.payload.userId, expiresAt: a.expiresAt })) };
+  }],
+  ['POST', /^\/emergency$/, ({ token, body }) => {
+    const who = auth(token, 'emergency.request');
+    const reason = reasonOf(body);
+    if (reason.length < 20) fail(400, 'Describe the emergency in at least 20 characters: what is happening and why this data is needed.', 'reason_required');
+    const u = users.find((x) => x.id === body.userId) ?? fail(404, 'No user with that ID.', 'not_found');
+    const ap = { id: id('ap'), type: 'emergency_access', payload: { userId: u.id, minutes: 120 }, summary: `Emergency access to server data for ${u.id} (2 hours)`, reason, requestedBy: who.s.id, decidedBy: null, status: 'pending', decisionReason: null, expiresAt: ahead(H), decidedAt: null, createdAt: new Date().toISOString() };
+    approvals.unshift(ap);
+    log(who, 'emergency.request', 'user', u.id, reason, null, { approvalId: ap.id });
+    return { ok: true, id: ap.id, message: 'Sent for approval. Another Super Admin must approve it within an hour. In this demo, sign in as the other Super Admin to approve it.' };
+  }],
+  ['GET', /^\/emergency\/([^/]+)$/, ({ token, params }) => {
+    const who = auth(token, 'emergency.request');
+    const g = grants.find((x) => x.id === params[0] && x.staffId === who.s.id && !x.revoked && Date.parse(x.expiresAt) > Date.now()) ?? fail(403, 'This emergency access has ended or was not granted to you.', 'no_grant');
+    const u = users.find((x) => x.id === g.userId)!;
+    log(who, 'emergency.view', 'user', u.id, g.reason, null, { grantId: g.id });
+    const day = (n: number) => new Date(Date.now() + n * D).toISOString().slice(0, 10);
+    return { grant: { id: g.id, expiresAt: g.expiresAt },
+      user: { id: u.id, name: u.name, plan: u.plan, status: u.status, lang: u.lang, platform: u.platform, createdAt: u.createdAt, lastSeenAt: u.lastSeenAt },
+      tasks: [{ title: 'Pay shop rent', date: day(1), done: false }, { title: 'Call the supplier back', date: day(0), done: true }],
+      events: [{ title: 'Supplier call', date: day(1), start: '16:00', location: null }, { title: 'Market run', date: day(0), start: '07:30', location: 'Balogun Market' }],
+      connections: u.connected.map((c) => ({ provider: c, since: ago(30 * D) })),
+      whatsappBusiness: u.connected.includes('whatsappBusiness') ? [{ from: maskPhone('+2348031112222'), text: 'Do you still have the blue fabric?', at: ago(3 * H) }] : [],
+      tickets: tickets.filter((t) => t.userId === u.id).map((t) => ({ id: t.id, topic: t.topic, status: t.status, createdAt: t.createdAt, message: redactText(t.message, []), thread: [] })),
+      shared: tickets.filter((t) => t.userId === u.id && t.shared).flatMap((t) => t.shared!.map((m) => ({ ticketId: t.id, from: m.role, text: redactText(m.text, []) }))),
+      notOnServer: 'Chats, memory, notes and habits live only on the user\'s phone. They are not here and cannot be reached.' };
+  }],
+  ['POST', /^\/emergency\/([^/]+)$/, ({ token, params }) => {
+    const who = auth(token, 'emergency.request');
+    const g = grants.find((x) => x.id === params[0] && x.staffId === who.s.id && !x.revoked) ?? fail(403, 'This emergency access has ended or was not granted to you.', 'no_grant');
+    g.revoked = true;
+    log(who, 'emergency.end', 'user', g.userId, 'Ended emergency access', null, { grantId: g.id });
+    return { ok: true, message: 'Emergency access ended.' };
   }],
   ['GET', /^\/privacy$/, ({ token }) => {
     auth(token, 'privacy.view');

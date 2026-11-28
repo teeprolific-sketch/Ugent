@@ -29,7 +29,8 @@ export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response
       unstable_rethrow(e);
       if (e instanceof HttpError) return json({ error: e.code, message: e.message }, e.status);
       const requestId = Math.random().toString(36).slice(2, 10);
-      logError(requestId, e);
+      const req = args[0] instanceof Request ? args[0] : null;
+      logError(requestId, e, req ? `${req.method} ${routeOf(new URL(req.url).pathname)}` : 'unknown');
       return json({ error: 'server_error', message: 'Something went wrong on our side. Try again.', requestId }, 500);
     }
   };
@@ -37,8 +38,15 @@ export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response
 
 /** Logs an unexpected error without user data: database errors can quote row values, so only the
  *  error's type, code and the first line of its stack (the place it happened) are written. */
-export function logError(requestId: string, e: unknown) {
-  const err = e as { name?: string; code?: string; constraint_name?: string; stack?: string };
+export function logError(requestId: string, e: unknown, place = 'unknown') {
+  const err = e as { name?: string; code?: string; constraint_name?: string; stack?: string; message?: string };
   const where = (err.stack ?? '').split('\n').find((l) => l.trim().startsWith('at ')) ?? '';
-  console.error(JSON.stringify({ level: 'error', requestId, name: err.name ?? typeof e, code: err.code ?? null, constraint: err.constraint_name ?? null, where: where.trim().slice(0, 200) }));
+  console.error(JSON.stringify({ level: 'error', requestId, place, name: err.name ?? typeof e, code: err.code ?? null, constraint: err.constraint_name ?? null, where: where.trim().slice(0, 200) }));
+  // Also into the console's Errors screen. Best effort: tracking must never break the response.
+  void import('./errors').then(({ recordError, framesOf, scrubMessage }) => recordError({
+    source: 'api', name: `${err.name ?? 'Error'}${err.code ? ` ${err.code}` : ''}`.slice(0, 80), place, frames: framesOf(err.stack), message: scrubMessage(err.message), requestId,
+  })).catch(() => {});
 }
+
+/** "/admin/v1/users/u_8f3k2a" → "/admin/v1/users/:id", so errors group by route, not by user. */
+export const routeOf = (path: string) => path.split('/').map((p) => (/^[a-z]{1,4}_[\w-]{4,}$|^\d+$|^INC-\d+$/.test(p) ? ':id' : p)).join('/');

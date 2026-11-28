@@ -98,7 +98,24 @@ export const SupportRequest = z.object({
   topic: z.enum(['question', 'problem', 'billing', 'idea', 'privacy']),
   message: z.string().min(5).max(4000),
   contact: z.string().max(120).optional(),
+  /** Chat messages the user chose to share so support can see what happened. Stored encrypted, deleted after the ticket closes. */
+  shared: z.object({
+    consent: z.literal(true),
+    messages: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().max(2000) })).min(1).max(20),
+  }).optional(),
 });
+
+/** A crash or error on the phone. No message text (it can contain what the user typed): only the error type, the screen and code locations. */
+export const AppErrorReport = z.object({
+  errors: z.array(z.object({
+    name: z.string().regex(/^[A-Za-z][A-Za-z0-9_.]{0,59}$/),
+    screen: z.string().regex(/^[a-z0-9/_()[\].-]{0,80}$/i),
+    frames: z.array(z.string().regex(/^[\w./@<>-]{1,80}:\d{1,6}(:\d{1,6})?$/)).max(8),
+    fatal: z.boolean(),
+    appVersion: z.string().regex(/^[\w.+-]{1,30}$/),
+    platform: z.enum(['ios', 'android', 'web']),
+  }).strict()).min(1).max(20),
+}).strict();
 
 export const INTEGRATIONS = ['googleCalendar', 'gmail', 'googleTasks', 'whatsappBusiness', 'googleMaps'] as const;
 export type CloudIntegration = (typeof INTEGRATIONS)[number];

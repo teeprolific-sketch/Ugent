@@ -28,6 +28,10 @@ export const PERMISSIONS = [
   'usage.view', 'usage.configure',
   'audit.view',
   'staff.manage',
+  'prompts.view', 'prompts.edit',
+  'errors.view', 'errors.manage',
+  'retention.view', 'retention.configure',
+  'content.view_shared', 'emergency.request',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -35,11 +39,12 @@ const ALL = [...PERMISSIONS];
 export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
   super: ALL,
   support: ['overview.view', 'users.view', 'users.suspend', 'users.logout', 'users.disconnect', 'users.trust_lower', 'users.note', 'activity.view',
-    'approvals.view', 'support.view', 'support.reply', 'privacy.view', 'privacy.process'],
-  quality: ['overview.view', 'activity.view', 'controls.view', 'usage.view', 'approvals.view'],
+    'approvals.view', 'support.view', 'support.reply', 'privacy.view', 'privacy.process', 'content.view_shared', 'retention.view'],
+  quality: ['overview.view', 'activity.view', 'controls.view', 'usage.view', 'approvals.view', 'prompts.view', 'prompts.edit', 'errors.view'],
   tns: ['overview.view', 'users.view', 'users.suspend', 'users.ban', 'users.logout', 'users.trust_lower', 'users.note', 'activity.view',
-    'controls.view', 'controls.kill_action', 'controls.kill_integration', 'approvals.view', 'incidents.view', 'incidents.manage', 'audit.view'],
-  ops: ['overview.view', 'controls.view', 'controls.kill_integration', 'incidents.view', 'incidents.manage', 'approvals.view'],
+    'controls.view', 'controls.kill_action', 'controls.kill_integration', 'approvals.view', 'incidents.view', 'incidents.manage', 'audit.view',
+    'content.view_shared', 'emergency.request'],
+  ops: ['overview.view', 'controls.view', 'controls.kill_integration', 'incidents.view', 'incidents.manage', 'approvals.view', 'prompts.view', 'errors.view', 'errors.manage'],
   finance: ['overview.view', 'usage.view', 'usage.configure', 'approvals.view'],
   growth: ['overview.view'],
   analyst: ['overview.view', 'usage.view'],
@@ -130,3 +135,42 @@ export function actionSummary(a: { type: string } & Record<string, unknown>): st
     default: return a.type;
   }
 }
+
+
+/* ---------- AI prompts and model routing ---------- */
+
+/** Models staff may route Ugent's cloud chat to. Prices in USD per million tokens (input, output), as published. */
+export const CHAT_MODELS = [
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'Most capable. The default.', inUsd: 4, outUsd: 20 },
+  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', note: 'Faster and cheaper; strong for everyday chat.', inUsd: 2, outUsd: 10 },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'Fastest and cheapest; check quality first.', inUsd: 0.1, outUsd: 0.5 },
+] as const;
+export type ChatModelId = (typeof CHAT_MODELS)[number]['id'];
+export const EFFORTS = ['low', 'medium', 'high'] as const;
+
+/** How cloud chat runs. When the cloud is off, slow or fails, the on-phone assistant answers: that fallback can't be turned off. */
+export interface ChatRouting { model: ChatModelId; effort: (typeof EFFORTS)[number]; maxTokens: number; timeoutMs: number; cloudEnabled: boolean }
+export const DEFAULT_ROUTING: ChatRouting = { model: 'claude-opus-5-5', effort: 'low', maxTokens: 4096, timeoutMs: 30000, cloudEnabled: true };
+export const ROUTING_LIMITS = { maxTokens: [1024, 16000], timeoutMs: [5000, 60000] } as const;
+export const PROMPT_LIMITS = { min: 200, max: 20000 } as const;
+
+/* ---------- Data retention ---------- */
+
+/** How long detailed records are kept before the daily clean-up removes them. Totals per day are kept. */
+export interface RetentionPolicy {
+  actionEventsDays: number; usageRecordsDays: number; waInboxDays: number; errorEventsDays: number;
+  closedTicketDays: number; sessionsDays: number; auditYears: number;
+}
+export const DEFAULT_RETENTION: RetentionPolicy = { actionEventsDays: 30, usageRecordsDays: 30, waInboxDays: 30, errorEventsDays: 30, closedTicketDays: 14, sessionsDays: 30, auditYears: 7 };
+export const RETENTION_LIMITS: Record<keyof RetentionPolicy, [number, number]> = {
+  actionEventsDays: [7, 365], usageRecordsDays: [30, 365], waInboxDays: [1, 90], errorEventsDays: [7, 90], closedTicketDays: [1, 90], sessionsDays: [1, 90], auditYears: [7, 10],
+};
+export const RETENTION_INFO: Record<keyof RetentionPolicy, string> = {
+  actionEventsDays: 'Agent activity (one row per action). Daily totals are kept.',
+  usageRecordsDays: 'AI usage (one row per cloud request). Daily totals per model are kept.',
+  waInboxDays: 'Customer messages on connected WhatsApp Business numbers.',
+  errorEventsDays: 'Individual error reports. Error groups and counts are kept.',
+  closedTicketDays: 'Support conversations and anything a user shared, counted from when the ticket closed. The ticket itself is kept without its text.',
+  sessionsDays: 'Ended staff sign-in sessions.',
+  auditYears: 'The audit log, in years. The database refuses to delete newer entries.',
+};

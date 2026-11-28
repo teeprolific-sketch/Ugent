@@ -36,6 +36,13 @@ export const GET = handle(async (req: Request) => {
   if (approvals.n) attention.push({ level: 'warning', title: `${approvals.n} approval${approvals.n > 1 ? 's' : ''} waiting`, detail: 'Changes that need a second person.', go: 'approvals' });
   if (privacy.n) attention.push({ level: 'warning', title: `${privacy.n} privacy request${privacy.n > 1 ? 's' : ''} open`, detail: nextDue ? `Next one due ${nextDue.due.toISOString().slice(0, 10)}` : '', go: 'privacy' });
   if (tickets.n) attention.push({ level: 'info', title: `${tickets.n} support ticket${tickets.n > 1 ? 's' : ''} open`, detail: 'Users waiting for a reply.', go: 'support' });
+  const [[newErrors], [lastRun]] = await Promise.all([
+    db.select({ n: count() }).from(schema.errorGroups).where(and(eq(schema.errorGroups.status, 'open'), gte(schema.errorGroups.firstSeen, day))),
+    db.select().from(schema.jobRuns).where(eq(schema.jobRuns.job, 'retention')).orderBy(desc(schema.jobRuns.startedAt)).limit(1),
+  ]);
+  if (newErrors.n) attention.push({ level: 'warning', title: `${newErrors.n} new error${newErrors.n > 1 ? 's' : ''} today`, detail: 'Errors that had not happened before.', go: 'errors' });
+  if (lastRun && !lastRun.ok) attention.push({ level: 'warning', title: 'The last data clean-up failed', detail: `Ran ${lastRun.startedAt.toISOString().slice(0, 16).replace('T', ' ')} UTC.`, go: 'retention' });
+  else if (process.env.CRON_SECRET && (!lastRun || Date.now() - lastRun.startedAt.getTime() > 2 * 86400000)) attention.push({ level: 'warning', title: 'The daily data clean-up has not run', detail: 'Check the scheduler that calls /api/cron/retention.', go: 'retention' });
   if (failed > 0 && failed / Math.max(1, done + failed) > 0.05) attention.push({ level: 'warning', title: 'More actions are failing than usual', detail: `${failed} failed in the last 24 hours.`, go: 'activity' });
 
   return json({
