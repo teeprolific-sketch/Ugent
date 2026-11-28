@@ -57,6 +57,18 @@ export async function runRetention(trigger: string) {
       result.usageRecords = (await tx.delete(U).where(lt(U.at, uCut)).returning({ id: U.id })).length;
     });
 
+    // 2b. Product analytics: daily totals per event and value, then delete the per-person rows.
+    const E = schema.appEvents, ED = schema.appEventDaily;
+    const eCut = daysAgo(policy.appEventsDays).toISOString().slice(0, 10);
+    await db.transaction(async (tx) => {
+      const rows = await tx.select({ day: E.day, name: E.name, value: E.value, n: sql<number>`count(distinct ${E.userId})::int` }).from(E).where(lt(E.day, eCut)).groupBy(E.day, E.name, E.value);
+      for (const r of rows) {
+        await tx.insert(ED).values({ day: r.day, name: r.name, value: r.value, users: r.n }).onConflictDoUpdate({ target: [ED.day, ED.name, ED.value], set: { users: sql`${ED.users} + ${r.n}` } });
+      }
+      result.appEvents = (await tx.delete(E).where(lt(E.day, eCut)).returning({ d: E.day })).length;
+    });
+    result.jobRuns = (await db.delete(schema.jobRuns).where(lt(schema.jobRuns.startedAt, daysAgo(30))).returning({ id: schema.jobRuns.id })).length;
+
     // 3. WhatsApp Business customer messages, error events, ended staff sessions.
     result.waInbox = (await db.delete(schema.waInbox).where(lt(schema.waInbox.at, daysAgo(policy.waInboxDays))).returning({ id: schema.waInbox.id })).length;
     result.errorEvents = (await db.delete(schema.errorEvents).where(lt(schema.errorEvents.at, daysAgo(policy.errorEventsDays))).returning({ id: schema.errorEvents.id })).length;

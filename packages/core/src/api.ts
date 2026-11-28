@@ -1,6 +1,7 @@
 /* The contract between the mobile app and the API. Both sides validate with these schemas. */
 import { z } from 'zod';
 import { EventSchema, HUSTLES, LANGS, PEAKS, PLANS, TaskSchema } from './types';
+import { FEATURES, ONBOARDING_STEPS, SCREENS_VIEWED } from './admin';
 
 export const DeviceAuthRequest = z.object({
   deviceId: z.string().min(8).max(128),
@@ -167,3 +168,15 @@ export const AppPolicySchema = z.object({
   trustLevel: z.number().int().min(0).max(2),
   status: z.enum(['active', 'suspended', 'banned']),
 });
+
+/** Product analytics from the phone: fixed event names and fixed values only. Off when the person turns "Help improve Ugent" off. */
+export const AppEventsReport = z.object({
+  events: z.array(z.discriminatedUnion('name', [
+    z.object({ name: z.literal('app_open'), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict(),
+    z.object({ name: z.literal('onboarding_step'), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), value: z.enum(ONBOARDING_STEPS) }).strict(),
+    z.object({ name: z.literal('onboarding_done'), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict(),
+    z.object({ name: z.literal('feature_used'), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), value: z.enum(FEATURES) }).strict(),
+    z.object({ name: z.literal('screen_viewed'), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), value: z.enum(SCREENS_VIEWED) }).strict(),
+    z.object({ name: z.literal('upgrade_started'), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), value: z.enum(['pro', 'team']) }).strict(),
+  ])).min(1).max(100),
+}).strict();

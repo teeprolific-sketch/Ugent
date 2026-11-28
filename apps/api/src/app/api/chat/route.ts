@@ -53,6 +53,10 @@ export const POST = handle(async (req: Request) => {
       await recordUsage({ userId: user.id, model: r.model, taskType: 'chat', tokensIn: r.tokensIn, tokensOut: r.tokensOut, latencyMs: Date.now() - started, fallback: false });
     } catch (e) {
       if (!(e instanceof CloudChatUnavailable)) throw e;
+      // The cloud was supposed to answer and didn't: count it (no content) for the "Cloud AI failing" alert.
+      if (['api_error', 'refusal', 'truncated', 'bad_output'].includes(e.message)) {
+        await recordUsage({ userId: user.id, model: 'cloud-unavailable', taskType: 'chat', tokensIn: 0, tokensOut: 0, latencyMs: Date.now() - started, fallback: true });
+      }
       reply = device();
     }
   }

@@ -1,3 +1,4 @@
+import { track } from '@/lib/usage';
 import { langMeta, t as translate } from '@ugent/core';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -57,6 +58,7 @@ export default function Chat() {
   const send = useCallback(async (raw: string) => {
     const msg = raw.trim();
     if (!msg || thinking) return;
+    void track({ name: 'feature_used', value: 'chat' });
     setText('');
     const history = useApp.getState().messages;
     pushMessage({ from: 'me', text: msg });

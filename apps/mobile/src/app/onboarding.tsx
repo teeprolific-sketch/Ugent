@@ -1,6 +1,8 @@
+import { ONBOARDING_STEPS } from '@ugent/core';
+import { track } from '@/lib/usage';
 import type { Hustle, Lang, Peak } from '@ugent/core';
 import { HUSTLE_LABEL, HUSTLES } from '@ugent/core';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { Wordmark } from '@/brand/Logo';
 import { Icon } from '@/components/Icon';
@@ -29,6 +31,8 @@ export default function Onboarding() {
   const [ask, setAsk] = useState(true);
   const [cloud, setCloud] = useState(true);
   const [sample, setSample] = useState(true);
+  // Counts how far people get (one count per step per day), never what they chose or typed.
+  useEffect(() => { const s = ONBOARDING_STEPS[step]; if (s) void track({ name: 'onboarding_step', value: s }); }, [step]);
 
   const progress = (
     <View style={{ gap: 14 }}>
@@ -159,6 +163,7 @@ export default function Onboarding() {
       <View style={{ flex: 1 }} />
       <Button label="Start using Ugent" onPress={async () => {
         finish({ name: name.trim(), lang, peak, hustle, wake, sleep, sample, settings: { learn, askBeforeAction: ask, cloudChat: cloud } });
+        void track({ name: 'onboarding_done' });
         await askNotificationPermission().catch(() => false);
       }} />
     </Screen>

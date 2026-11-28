@@ -31,6 +31,17 @@ Then run the migrations (`npm run db:migrate -w @ugent/api`) and create the firs
 Any scheduler works: Vercel Cron, a server crontab (`curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://api.ugent.app/api/cron/retention`)
 or Cloud Scheduler. Home shows a warning if it hasn't run for two days.
 
+## Alerts
+
+| Variable | What it does |
+| --- | --- |
+| `ALERT_PAGERDUTY_ROUTING_KEY` | PagerDuty Events v2 integration key. Alerts set to "page" ring the on-call person; acknowledging in the console acknowledges in PagerDuty. |
+| `ALERT_WEBHOOK_URL` | Slack or Microsoft Teams incoming webhook: every alert, when it fires and when it resolves. |
+| `ALERT_EMAIL_TO` | Email for every new alert (sent through Postmark). |
+| `ADMIN_CONSOLE_URL` | Your console's address, so alerts link straight to it. |
+
+The scheduler calls `/api/cron/alerts` every 5 minutes with `Authorization: Bearer <CRON_SECRET>`. A SEV-1 incident pages at once.
+
 ## Support inboxes
 
 | Variable | What it does |

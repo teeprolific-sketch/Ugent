@@ -25,5 +25,6 @@ export const POST = handle(async (req: Request) => {
     await tx.insert(schema.incidentUpdates).values({ id: 'iu_' + uid(), incidentId: id, staffId: staff.id, body: `Opened: ${reason}` });
     await audit(tx, staff, { action: 'incident.create', targetType: 'incident', targetId: id, reason, after: { severity: input.severity } });
   });
-  return json({ ok: true, id, message: `${id} opened. You are the owner.` }, 201);
+  if (input.severity === 'SEV-1') void import('@/lib/alerts').then((m) => m.evaluateAlerts('incident')).catch(() => {});
+  return json({ ok: true, id, message: `${id} opened. You are the owner.${input.severity === 'SEV-1' ? ' The on-call person is being paged.' : ''}` }, 201);
 });

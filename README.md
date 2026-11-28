@@ -175,7 +175,7 @@ A demo with made-up data and one demo key per role:
 npm run build:demo -w @ugent/admin
 ```
 
-More: `docs/ADMIN_CONFIG.md`, `docs/ADMIN_API.md`, `docs/PRIVACY_MODEL.md`, `docs/INCIDENT_PLAYBOOK.md`.
+Launching it (where it lives, how staff get in): `docs/ADMIN_LAUNCH.md`. More: `docs/ADMIN_CONFIG.md`, `docs/ADMIN_API.md`, `docs/PRIVACY_MODEL.md`, `docs/INCIDENT_PLAYBOOK.md`.
 
 ## Release to the App Store and Google Play
 

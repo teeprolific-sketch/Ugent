@@ -36,6 +36,8 @@ export function proxy(req: NextRequest) {
     'access-control-allow-headers': 'authorization,content-type',
     'access-control-max-age': '86400',
     vary: 'Origin',
+    // The console runs behind Cloudflare Access, whose sign-in cookie must travel with its calls. Only listed origins get this.
+    ...(isAdmin ? { 'access-control-allow-credentials': 'true' } : {}),
   } : {};
   if (req.method === 'OPTIONS') return new NextResponse(null, { status: ok ? 204 : 403, headers });
   const res = NextResponse.next();

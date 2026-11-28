@@ -175,3 +175,7 @@ dl.kv dd { margin: 0; min-width: 0; }
 .diff .d-del { background: var(--crit-bg); color: var(--crit); }
 .diff .d-same { color: var(--muted); }
 .modal h3 { margin: 16px 0 6px; }
+
+.meter { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; margin-top: 6px; }
+.meter i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.todo .num { font-weight: 600; min-width: 48px; text-align: right; }

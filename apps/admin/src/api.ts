@@ -17,6 +17,8 @@ export function httpTransport(baseUrl: string): Transport {
       try {
         res = await fetch(base + path, {
           method,
+          // Sends the Cloudflare Access cookie for the admin API's address when Access protects it.
+          credentials: 'include',
           headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
           body: body === undefined ? undefined : JSON.stringify(body),
         });

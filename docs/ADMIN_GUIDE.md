@@ -24,8 +24,8 @@ Every staff member has their **own access key**, which looks like `ugk_ab3k9xq2_
 | Trust & Safety | Suspend and ban accounts, lower trust, pause actions and integrations, incidents, audit log, shared chat messages, and asking for emergency access. |
 | Integrations & Ops | Pause integrations (Google, WhatsApp Business, cloud chat), incidents, errors (resolve and ignore), read AI prompts and routing. |
 | Finance | AI usage and cost, model prices and the naira rate. No users or activity. |
-| Growth | Home page numbers only. |
-| Analyst | Home page numbers and AI usage, read only. |
+| Growth | Home page numbers and product analytics. |
+| Analyst | Home page numbers, AI usage and product analytics, read only. |
 
 The server checks the role on every request. The console only hides buttons a role can't use.
 
@@ -43,6 +43,14 @@ The server checks the role on every request. The console only hides buttons a ro
 - **AI usage & cost**: cloud AI requests, tokens and cost in dollars and naira. Finance sets prices here.
 - **AI prompts & routing**: the instructions every cloud reply follows, and which model answers. AI Quality writes a draft and compares it with the live one; a Super Admin who didn't write it approves it. Going back to an earlier version is one step. Routing (model, effort, longest reply, time limit, cloud on or off) is saved as versions. A prompt can change how Ugent talks, never which actions exist.
 - **Errors**: what broke on the servers or in the app, grouped, with counts. Mark resolved (it reopens if it happens again) or ignore.
+- **Alerts**: Ugent checks itself every 5 minutes (error spikes, new app crashes, failing actions, cloud AI failing, SEV-1 incidents,
+  the clean-up not running). Serious ones page the on-call phone through PagerDuty; all go to the team chat and email. Press
+  **I'm on it** to stop the paging. Ops and Super Admins change the rules and can send a test page.
+- **Product analytics**: how many people open Ugent each day, how far they get through onboarding, whether they come back, which
+  features they use, and upgrades. Totals only; any group smaller than 5 people is hidden. Growth and Analyst roles see this.
+- **Prompt tests**: every new prompt draft is run against 20 made-up conversations (each action, refusing payments, scam warnings,
+  five languages). It can only be sent for approval at 90% or more, and not more than 5 points below the live prompt. Open
+  **Test results** to see what failed and what Ugent said.
 - **Staff & access keys**: add people, change roles, issue and revoke keys, disable accounts.
 - **Audit log**: every change, who made it, when, why, and what it was before and after. Nobody can edit or delete it.
 - **Data clean-up**: how long each kind of record is kept, and the daily runs. Super Admins can change the policy within fixed limits or run it now.

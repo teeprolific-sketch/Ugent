@@ -1,3 +1,4 @@
+import { track } from '@/lib/usage';
 import type { Action } from '@ugent/core';
 import { extractTitle, fmtDate, kindOf, norm, parseTime, respond, fromMin, addDays, suggestSlot } from '@ugent/core';
 import { useState } from 'react';
@@ -56,6 +57,7 @@ export function QuickCaptureSheet({ visible, onClose }: { visible: boolean; onCl
   const f = fmtTime(lang);
 
   const save = () => {
+    void track({ name: 'feature_used', value: 'quick_capture' });
     if (!draft) return;
     const s = useApp.getState();
     s.snapshot();

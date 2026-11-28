@@ -7,6 +7,7 @@ import type { ChatMessage } from '@/store';
 import { useApp } from '@/store';
 import { perform } from './actions';
 import { reportFocus } from './api';
+import { track } from './usage';
 import { blockedMessage, checkActions, flushTelemetry, reportActions, reportBlocked } from './policy';
 
 /** Runs a message's proposed actions: data changes in the store, then any app to open (call, WhatsApp, Maps). */
@@ -23,6 +24,7 @@ export function useRunActions() {
     const { focusMins, external } = s.runActions(allowed);
     s.updateMessage(m.id, { status: 'done' });
     const types = allowed.map((a) => a.type);
+    if (types.includes('reschedule')) void track({ name: 'feature_used', value: 'reschedule' });
     // Tag the undo point with this message, so chat's Undo button only ever reverts this action.
     useApp.setState((st) => ({ undo: st.undo ? { ...st.undo, by: m.id } : null }));
     const onlyExternal = external.length === allowed.length;

@@ -31,6 +31,8 @@ export const GET = handle(async (req: Request) => {
 
   // Plain-language list of things a person should look at, most urgent first.
   const attention: { level: 'critical' | 'warning' | 'info'; title: string; detail: string; go: string }[] = [];
+  const firingAlerts = await db.select().from(schema.alerts).where(eq(schema.alerts.status, 'firing'));
+  for (const a of firingAlerts.filter((x) => x.rule !== 'test')) attention.push({ level: 'critical', title: a.title, detail: `${a.detail}${a.ackBy ? ' Someone is on it.' : ''}`, go: 'alerts' });
   if (incidents.n) attention.push({ level: 'critical', title: `${incidents.n} open incident${incidents.n > 1 ? 's' : ''}`, detail: lastIncident ? `${lastIncident.severity}: ${lastIncident.title}` : '', go: 'incidents' });
   if (switches.n) attention.push({ level: 'warning', title: `${switches.n} kill switch${switches.n > 1 ? 'es are' : ' is'} on`, detail: 'Some things Ugent normally does are paused.', go: 'controls' });
   if (approvals.n) attention.push({ level: 'warning', title: `${approvals.n} approval${approvals.n > 1 ? 's' : ''} waiting`, detail: 'Changes that need a second person.', go: 'approvals' });
@@ -50,7 +52,7 @@ export const GET = handle(async (req: Request) => {
     usage: { chatsToday: Number(chats.n ?? 0), aiRequests24h: usage.requests, tokensIn24h: Number(usage.tin ?? 0), tokensOut24h: Number(usage.tout ?? 0),
       costUsd24h: usage.priced ? Number(usage.cost ?? 0) / 1e6 : null },
     actions: { last24h: by, successRate: done + failed ? done / (done + failed) : null },
-    open: { tickets: tickets.n, approvals: approvals.n, killSwitches: switches.n, incidents: incidents.n, privacyRequests: privacy.n },
+    open: { tickets: tickets.n, approvals: approvals.n, killSwitches: switches.n, incidents: incidents.n, privacyRequests: privacy.n, alerts: firingAlerts.filter((a) => a.rule !== 'test').length },
     attention,
   });
 });

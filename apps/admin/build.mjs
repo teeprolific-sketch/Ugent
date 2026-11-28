@@ -31,5 +31,18 @@ if (demo) {
 } else {
   mkdirSync('dist', { recursive: true });
   writeFileSync('dist/app.js', js); writeFileSync('dist/styles.css', css); writeFileSync('dist/index.html', html);
+  // Hosting rules for Cloudflare Pages or Netlify (other hosts: copy these headers into their config; see docs/ADMIN_LAUNCH.md).
+  // The console can't be framed, talks only to the admin API, and asks search engines not to list it.
+  const api = process.env.ADMIN_API_URL ? new URL(process.env.ADMIN_API_URL).origin : "'self'";
+  writeFileSync('dist/_headers', `/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src ${api}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-store
+`);
+  writeFileSync('dist/robots.txt', 'User-agent: *\nDisallow: /\n');
   console.log('Built dist/ (set ADMIN_API_URL at build time to point at the admin API)');
 }

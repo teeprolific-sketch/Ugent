@@ -1,3 +1,4 @@
+import { track } from '@/lib/usage';
 import type { Plan } from '@ugent/core';
 import { useEffect, useState } from 'react';
 import { Linking, Platform, View } from 'react-native';
@@ -31,6 +32,7 @@ export default function Pricing() {
     const pkg = pkgs[which];
     if (!purchasesAvailable() || !pkg) { setNotReady(true); return; }
     setBusy(which);
+    void track({ name: 'upgrade_started', value: which });
     try {
       const p = await buy(pkg);
       onPlan(p);

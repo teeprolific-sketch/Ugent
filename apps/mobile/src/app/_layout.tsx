@@ -15,6 +15,7 @@ import { initPurchases } from '@/lib/purchases';
 import { syncNow, syncSoon } from '@/lib/sync';
 import { refreshPolicy } from '@/lib/policy';
 import { flushErrors, installGlobalHandler, reportError, setCurrentScreen } from '@/lib/errorReport';
+import { flushUsage, track, trackPath } from '@/lib/usage';
 import { refreshCloud, refreshImports } from '@/lib/connections';
 import { refreshTeam } from '@/lib/team';
 import { registerBackgroundWork } from '@/lib/background';
@@ -31,7 +32,7 @@ if (Platform.OS === 'web') NetInfo.configure({ reachabilityShouldRun: () => fals
 export default function RootLayout() {
   const c = useColors();
   const pathname = usePathname();
-  useEffect(() => { setCurrentScreen(pathname); }, [pathname]);
+  useEffect(() => { setCurrentScreen(pathname); trackPath(pathname); }, [pathname]);
   const themeBase = useTheme().base;
   const [fontsLoaded] = useFonts({ Outfit_400Regular, Outfit_500Medium, Outfit_600SemiBold, Outfit_700Bold, NotoSans_400Regular, NotoSans_500Medium, NotoSans_600SemiBold, NotoSans_700Bold });
   const lang = useApp((s) => s.profile.lang);
@@ -50,6 +51,7 @@ export default function RootLayout() {
     const refreshAll = () => { void syncNow().then(() => {
       void refreshPolicy(); // tiny; runs even while saving data, so paused actions stop quickly
       void flushErrors();
+      void track({ name: 'app_open' }).then(flushUsage);
       if (saveData()) { void refreshImports(); return; }
       void refreshCloud().then(refreshImports);
       if (useApp.getState().me?.teamId) void refreshTeam();

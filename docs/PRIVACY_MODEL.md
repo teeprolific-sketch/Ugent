@@ -17,6 +17,9 @@ The admin API has no endpoint that returns them, so no role can see them.
 | Support tickets (app, WhatsApp, email) | The messages the person sent, and staff replies | Redacted: phone numbers, emails, card and account numbers, codes, PINs, passwords and the user's own name removed |
 | Chat messages shared with support | Only if the person switches it on, at most 10, encrypted (AES-256-GCM) | Counts only, until a staff member with the right role opens them with a reason (logged). Deleted when the ticket has been closed 14 days, or after 90 days |
 | Errors | Error type, place, code locations; server messages with values removed | The same. Phone reports have no message at all, and people can turn them off |
+| Product analytics | Which features each person used on which day (one row per feature per day), how far they got in onboarding | Totals only; groups under 5 hidden. People can turn it off ("Help improve Ugent"). Detailed rows deleted after 90 days |
+| Alerts | Counts and places (e.g. "64 errors in 15 minutes at /(tabs)/chat") | The same; nothing about any person goes to PagerDuty, chat or email |
+| Prompt tests | Made-up conversations and Ugent's replies to them | The results; no user data is used |
 | Agent activity | Action type, outcome, error code, timing, model | Exactly that, with a fixed summary ("Reschedule (traffic) · 2 plans"). Never message text, names or numbers |
 | Phone telemetry | Action type, fixed status, error code from a short list | Same. The server rejects any extra field, so free text can't arrive |
 | AI usage | Tokens, model, latency, cost | Totals and per-model figures |

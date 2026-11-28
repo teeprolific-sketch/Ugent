@@ -62,7 +62,13 @@ Every change takes a `reason` (at least 5 characters) and writes an audit entry 
 | `GET /emergency/:grantId` | `emergency.request` | Server-held data for the user; only the requester, only for 2 hours; logged each time |
 | `POST /emergency/:grantId` | `emergency.request` | `{action:'end'}` |
 
-Other new routes: `POST /api/webhooks/support-email?token=` (Postmark inbound), `GET|POST /api/cron/retention` (Bearer `CRON_SECRET`).
+| `GET /alerts` | `alerts.view` | Alerts (firing and recent), rules, channels, last check |
+| `POST /alerts` | `alerts.manage` | `{op:'rules', rules:{<rule>:{on, threshold, minVolume, page}}, reason}`, `{op:'test', reason}`, `{op:'check', reason}` |
+| `POST /alerts/:id` | `alerts.view` | `{action:'ack'}`: "I'm on it" (also acknowledges in PagerDuty) |
+| `GET /analytics` | `analytics.view` | Active people, onboarding funnel, weekly cohorts, feature use, plans, aha rate; groups under 5 hidden |
+| `POST /prompts` `{op:'test', version}` | `prompts.edit` | Runs the 20 automatic tests on a version (drafts are tested automatically); `request_publish` fails with `tests_not_passed` until they pass |
+
+Other new routes: `GET|POST /api/cron/alerts` (Bearer `CRON_SECRET`), `POST /api/telemetry/events` (product analytics from the app: fixed names and values only), `POST /api/webhooks/support-email?token=` (Postmark inbound), `GET|POST /api/cron/retention` (Bearer `CRON_SECRET`).
 
 ## For the phone (user API)
 
@@ -80,5 +86,5 @@ Other new routes: `POST /api/webhooks/support-email?token=` (Postmark inbound), 
 
 ## Checks
 
-`npm run smoke:admin -w @ugent/api` with `SUPER_KEY` and `SUPER2_KEY` set to two Super Admin keys runs 20 end-to-end checks
+`npm run smoke:admin -w @ugent/api` with `SUPER_KEY` and `SUPER2_KEY` set to two Super Admin keys runs 23 end-to-end checks
 against a running API.

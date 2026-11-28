@@ -424,3 +424,60 @@ export const accessGrants = pgTable('access_grants', {
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index('access_grants_user').on(t.userId)]);
+
+/* ---------- Alerts, product analytics, prompt tests ---------- */
+
+/** An alert that fired: one row per rule and key while it lasts. Resolves on its own when the condition clears. */
+export const alerts = pgTable('alerts', {
+  id: text('id').primaryKey(),
+  rule: text('rule').notNull(),
+  /** What it is about, e.g. an error fingerprint; '' when the rule has one subject. */
+  key: text('key').notNull().default(''),
+  /** firing | resolved */
+  status: text('status').notNull().default('firing'),
+  page: boolean('page').notNull().default(false),
+  title: text('title').notNull(),
+  detail: text('detail').notNull(),
+  /** Where it was sent and whether each worked, e.g. { pagerduty: 'sent', webhook: 'failed' }. */
+  notified: jsonb('notified').notNull().default({}),
+  firstAt: timestamp('first_at', { withTimezone: true }).notNull().defaultNow(),
+  lastAt: timestamp('last_at', { withTimezone: true }).notNull().defaultNow(),
+  resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  ackBy: text('ack_by'),
+  ackAt: timestamp('ack_at', { withTimezone: true }),
+}, (t) => [index('alerts_rule_key').on(t.rule, t.key, t.status)]);
+
+/** Product analytics: at most one row per person, event, value and day. Fixed names and values only, never content. */
+export const appEvents = pgTable('app_events', {
+  userId: text('user_id').notNull(),
+  name: text('name').notNull(),
+  value: text('value').notNull().default(''),
+  day: text('day').notNull(),
+  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.userId, t.name, t.value, t.day] }), index('app_events_day').on(t.day, t.name)]);
+
+/** Daily totals of app events, kept after the detailed rows are cleaned up. */
+export const appEventDaily = pgTable('app_event_daily', {
+  day: text('day').notNull(),
+  name: text('name').notNull(),
+  value: text('value').notNull().default(''),
+  users: integer('users').notNull(),
+}, (t) => [primaryKey({ columns: [t.day, t.name, t.value] })]);
+
+/** Automatic quality tests of a prompt version against Ugent's test cases. */
+export const promptEvals = pgTable('prompt_evals', {
+  id: text('id').primaryKey(),
+  promptVersion: integer('prompt_version').notNull(),
+  /** running | done | error | skipped */
+  status: text('status').notNull().default('running'),
+  passed: integer('passed').notNull().default(0),
+  total: integer('total').notNull().default(0),
+  score: integer('score'),
+  model: text('model').notNull(),
+  results: jsonb('results').notNull().default([]),
+  costUsdMicro: bigint('cost_usd_micro', { mode: 'number' }),
+  error: text('error'),
+  runBy: text('run_by').notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+}, (t) => [index('prompt_evals_version').on(t.promptVersion, t.startedAt)]);

@@ -66,6 +66,8 @@ const PAGES: Page[] = [
   { key: 'usage', title: 'AI usage & cost', sub: 'Requests, tokens, money', perm: 'usage.view' },
   { key: 'prompts', title: 'AI prompts & routing', sub: 'How Ugent talks, which model', perm: 'prompts.view' },
   { key: 'errors', title: 'Errors', sub: 'What broke, where, how often', perm: 'errors.view' },
+  { key: 'alerts', title: 'Alerts', sub: 'Who gets paged, and when', perm: 'alerts.view', badge: 'alerts' },
+  { key: 'analytics', title: 'Product analytics', sub: 'How people use Ugent', perm: 'analytics.view' },
   { key: 'staff', title: 'Staff & access keys', sub: 'Who can sign in here', perm: 'staff.manage' },
   { key: 'audit', title: 'Audit log', sub: 'Every change, who and why', perm: 'audit.view' },
   { key: 'retention', title: 'Data clean-up', sub: 'How long we keep things', perm: 'retention.view' },
@@ -76,7 +78,7 @@ interface Overview {
   people: { total: number; activeToday: number; newThisWeek: number; byPlan: Record<string, number> };
   usage: { chatsToday: number; aiRequests24h: number; tokensIn24h: number; tokensOut24h: number; costUsd24h: number | null };
   actions: { last24h: Record<string, number>; successRate: number | null };
-  open: { tickets: number; approvals: number; killSwitches: number; incidents: number; privacyRequests: number };
+  open: { tickets: number; approvals: number; killSwitches: number; incidents: number; privacyRequests: number; alerts?: number };
   attention: { level: string; title: string; detail: string; go: string }[];
 }
 type OkMsg = { ok: boolean; message: string; accessKey?: string; id?: string };
@@ -233,7 +235,7 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
     for (const p of PAGES) {
       const b = $(`[data-page="${p.key}"] .badge`, root) as HTMLElement | null;
       if (!b || !p.badge) continue;
-      const v = counts[p.badge]; b.hidden = !v; b.textContent = String(v);
+      const v = counts[p.badge] ?? 0; b.hidden = !v; b.textContent = String(v);
     }
   }
   const head = (title: string, intro: string, actions = '') => `<div class="head"><div><h1>${esc(title)}</h1><p>${intro}</p></div>${actions ? `<div class="btns">${actions}</div>` : ''}</div>`;
@@ -398,6 +400,15 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
       const r = d.routing, model = d.models.find((m: any) => m.id === r.model);
       const drafts = d.versions.filter((v: any) => v.status === 'draft' || v.status === 'pending');
       const past = d.versions.filter((v: any) => v.publishedAt && v.version !== d.live.version);
+      const evalOf = (v: number) => d.evals?.find((e: any) => e.promptVersion === v);
+      const testPill = (v: number) => {
+        const e = evalOf(v);
+        if (!e) return pill('plain', 'not tested');
+        if (e.status === 'running') return pill('waiting', 'testing…');
+        if (e.status === 'skipped') return pill('plain', 'tests skipped');
+        if (e.status === 'error') return pill('failed', 'tests could not run');
+        return pill(e.score >= d.tests.passMark ? 'done' : 'failed', `${e.passed}/${e.total} tests passed`);
+      };
       const STATUS: Record<string, [string, string]> = { draft: ['plain', 'draft'], pending: ['pending', 'waiting for approval'], live: ['on', 'live'], retired: ['plain', 'was live'], rejected: ['plain', 'discarded'] };
       el.innerHTML = `${head('AI prompts & routing', 'The instructions every cloud reply follows, and which model answers. A new prompt needs a second person to approve it; going back to an earlier one is a single step. What Ugent can actually do is fixed in code, so a prompt can change how it talks, never which actions exist.',
         canEdit ? '<button class="btn primary" id="newdraft">New draft</button>' : '')}
@@ -408,9 +419,10 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
           <div class="number"><div class="v">${r.cloudEnabled ? esc(r.effort[0].toUpperCase() + r.effort.slice(1)) : 'Off'}</div><div class="l">${r.cloudEnabled ? 'Effort' : 'Cloud chat'}</div><div class="e">${r.cloudEnabled ? `Up to ${n(r.maxTokens)} tokens, gives up after ${r.timeoutMs / 1000} s` : 'Everyone is answered by the on-phone assistant.'}</div></div>
         </div>
         ${drafts.length ? `<section class="panel"><div class="panel-head"><h2>Drafts</h2></div>${drafts.map((v: any) => `<div class="todo"><div class="txt"><b>v${v.version}: ${esc(v.note)}</b><span class="small muted">by ${esc(v.createdByName ?? '')} · ${when(v.createdAt)} · ${n(v.text.length)} characters</span></div>
-          ${pill(STATUS[v.status][0], STATUS[v.status][1])}<button class="btn small" data-diff="${v.version}">Compare with live</button>
-          ${canEdit && v.status === 'draft' ? `<button class="btn small primary" data-pub="${esc(v.id)}">Ask to make live</button><button class="btn small" data-discard="${esc(v.id)}">Discard</button>` : ''}</div>`).join('')}</section>` : ''}
-        <section class="panel"><div class="panel-head"><h2>Live prompt</h2><button class="btn small" data-view-live>Read it</button></div>
+          ${pill(STATUS[v.status][0], STATUS[v.status][1])}${testPill(v.version)}<button class="btn small" data-diff="${v.version}">Compare with live</button>${evalOf(v.version) ? `<button class="btn small" data-results="${v.version}">Test results</button>` : ''}
+          ${canEdit && v.status === 'draft' ? `${evalOf(v.version)?.status === 'running' ? '' : `<button class="btn small" data-test="${v.version}">Test again</button>`}<button class="btn small primary" data-pub="${esc(v.id)}" ${evalOf(v.version) && (evalOf(v.version).status === 'skipped' || (evalOf(v.version).status === 'done' && evalOf(v.version).score >= d.tests.passMark)) ? '' : 'disabled title="Needs passing tests first"'}>Ask to make live</button><button class="btn small" data-discard="${esc(v.id)}">Discard</button>` : ''}</div>`).join('')}
+          <p class="small muted" style="margin-bottom:0">Every draft is tested automatically against ${d.tests.cases.length} made-up conversations (actions, refusals, scams, five languages). It can go for approval at ${d.tests.passMark}% or more, and no more than ${d.tests.maxDrop} points below the live prompt.</p></section>` : ''}
+        <section class="panel"><div class="panel-head"><h2>Live prompt</h2><div class="btns">${testPill(d.live.version)}${evalOf(d.live.version) ? `<button class="btn small" data-results="${d.live.version}">Test results</button>` : ''}${canEdit ? `<button class="btn small" data-test="${d.live.version}">Test it</button>` : ''}<button class="btn small" data-view-live>Read it</button></div></div>
           <p class="small muted" style="margin:0">${n(d.live.text.length)} characters. Dates and each person's details are added per message, so this text stays the same for everyone (and cheaper to send).</p>
           ${past.length || d.live.version !== 0 ? `<h3 style="margin-top:14px">Earlier live versions</h3>${[...past.map((v: any) => ({ version: v.version, note: v.note, at: v.publishedAt })), ...(d.live.version !== 0 ? [{ version: 0, note: 'The prompt that ships with Ugent', at: null }] : [])].map((v: any) => `<div class="todo"><div class="txt"><b>${v.version === 0 ? 'Built-in' : `v${v.version}`}: ${esc(v.note)}</b>${v.at ? `<span class="small muted">went live ${when(v.at)}</span>` : ''}</div><button class="btn small" data-diff="${v.version}">Compare</button>${canEdit ? `<button class="btn small" data-rollback="${v.version}">Go back to this</button>` : ''}</div>`).join('')}` : ''}</section>
         <section class="panel"><div class="panel-head"><h2>Routing</h2>${canEdit ? '<button class="btn small" id="route">Change</button>' : ''}</div>
@@ -419,6 +431,17 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
           ${d.routingHistory.length ? `<h3 style="margin-top:14px">Changes</h3><ul class="timeline">${d.routingHistory.map((h: any) => `<li>v${h.version}: ${esc(d.models.find((m: any) => m.id === h.value.model)?.name ?? h.value.model)}, ${esc(h.value.effort)} effort${h.value.cloudEnabled ? '' : ', cloud off'}<div class="small muted">${esc(h.reason)} · ${esc(h.by ?? '')} · ${when(h.at)}</div></li>`).join('')}</ul>` : ''}</section>
       </div>`;
       const textOf = (v: number) => (v === 0 ? d.builtIn.text : v === d.live.version ? d.live.text : d.versions.find((x: any) => x.version === v)?.text ?? '');
+      $$('[data-results]', el).forEach((b) => (b.onclick = () => {
+        const e = evalOf(Number(b.dataset.results));
+        showInfo(`Test results: ${Number(b.dataset.results) === 0 ? 'built-in' : `v${b.dataset.results}`}`, e.status === 'skipped' || e.status === 'error' ? `<p>${esc(e.error ?? '')}</p>`
+          : `<p class="small muted">${e.passed} of ${e.total} passed (${e.score}%) on ${esc(e.model)} · ${when(e.finishedAt ?? e.startedAt)}${e.costUsdMicro != null ? ` · cost $${(e.costUsdMicro / 1e6).toFixed(2)}` : ''}. The conversations are made up; no user data is used.</p>
+          <div class="tbl"><table><thead><tr><th>Test</th><th>Result</th><th>What Ugent said</th></tr></thead><tbody>${(e.results ?? []).map((r: any) => `<tr class="${r.ok ? '' : 'stripe-crit'}"><td><b>${esc(r.what)}</b><div class="small muted">${esc(d.tests.cases.find((c: any) => c.id === r.id)?.message ?? '')}</div></td>
+          <td>${r.ok ? pill('done', 'passed') : `${pill('failed', 'failed')}<div class="small">${r.failures.map(esc).join('<br>')}</div>`}</td><td class="small">${esc(r.reply)}${r.actions.length ? `<div class="muted">Actions: ${r.actions.map(esc).join(', ')}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>`);
+      }));
+      $$('[data-test]', el).forEach((b) => (b.onclick = async () => {
+        try { const r = await post('/prompts', { op: 'test', version: Number(b.dataset.test) }); toast(r.message); await render(); } catch (x) { toast(x instanceof ApiError ? x.message : 'Something went wrong.', true); }
+      }));
+      if (d.evals?.some((e: any) => e.status === 'running')) setTimeout(() => { if (route().page === 'prompts') void render(); }, 3000);
       $('[data-view-live]', el).onclick = () => showInfo(`Live prompt (${d.live.version === 0 ? 'built-in' : `v${d.live.version}`})`, `<pre class="prompt-text">${esc(d.live.text)}</pre>`);
       $$('[data-diff]', el).forEach((b) => (b.onclick = () => { const v = Number(b.dataset.diff); showInfo(`${v === 0 ? 'Built-in' : `v${v}`} compared with the live prompt`, `<p class="small muted">Green lines are only in ${v === 0 ? 'the built-in prompt' : `v${v}`}; red lines are only in the live prompt.</p><div class="diff">${lineDiff(d.live.text, textOf(v))}</div>`); }));
       $('#newdraft', el)?.addEventListener('click', () => ask({ title: 'New prompt draft', reason: false, confirm: 'Save draft',
@@ -474,7 +497,7 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
       const d = await S.get<any>('/admin/v1/retention');
       const canDo = can('retention.configure');
       const unit = (k: string) => (k === 'auditYears' ? 'years' : 'days');
-      const LABEL: Record<string, string> = { actionEventsDays: 'Agent activity', usageRecordsDays: 'AI usage', waInboxDays: 'WhatsApp Business messages', errorEventsDays: 'Error reports', closedTicketDays: 'Closed support conversations', sessionsDays: 'Staff sign-in sessions', auditYears: 'Audit log' };
+      const LABEL: Record<string, string> = { actionEventsDays: 'Agent activity', usageRecordsDays: 'AI usage', appEventsDays: 'Product analytics', waInboxDays: 'WhatsApp Business messages', errorEventsDays: 'Error reports', closedTicketDays: 'Closed support conversations', sessionsDays: 'Staff sign-in sessions', auditYears: 'Audit log' };
       const last = d.runs[0];
       el.innerHTML = `${head('Data clean-up', 'We keep detailed records only as long as we need them. Once a day, older detail is added to daily totals and removed. Chats and memory never reach our servers, so they are not part of this.',
         canDo ? '<button class="btn" id="runnow">Run now</button><button class="btn primary" id="editpol">Change</button>' : '')}
@@ -490,6 +513,77 @@ export function startApp(root: HTMLElement, layer: HTMLElement, opt: AppOptions)
       $('#editpol', el)?.addEventListener('click', () => ask({ title: 'Change how long we keep things', confirm: 'Save policy', intro: 'Shorter is more private. The limits come from what the console needs and the law (the audit log is kept at least 7 years).',
         fields: Object.keys(d.policy).map((k) => ({ name: k, label: `${LABEL[k] ?? k} (${d.limits[k][0]} to ${d.limits[k][1]} ${unit(k)})`, type: 'number' as const, value: String(d.policy[k]) })),
         run: (v) => post('/retention', { op: 'set', reason: v.reason, policy: Object.fromEntries(Object.keys(d.policy).map((k) => [k, Number(v[k])])) }) }));
+    },
+
+    async alerts(el) {
+      const d = await S.get<any>('/admin/v1/alerts');
+      const canDo = can('alerts.manage');
+      const firing = d.alerts.filter((a: any) => a.status === 'firing' && a.rule !== 'test'), past = d.alerts.filter((a: any) => a.status !== 'firing' || a.rule === 'test');
+      const chans = [['pagerduty', 'PagerDuty (pages the on-call phone)'], ['webhook', 'Team chat (Slack or Teams)'], ['email', 'Email']] as const;
+      el.innerHTML = `${head('Alerts', 'Ugent checks itself every 5 minutes. When something goes wrong for many people, the on-call person is paged and the team chat is told. Alerts carry counts and places only, never anyone\'s data.',
+        canDo ? '<button class="btn" id="check">Check now</button><button class="btn" id="testpage">Send a test page</button><button class="btn primary" id="editrules">Change rules</button>' : '')}
+      <div class="stack">
+        <div class="status-line ${firing.length ? 'attention' : 'ok'}"><span class="dot"></span><div><b>${firing.length ? `${firing.length} alert${firing.length > 1 ? 's' : ''} firing` : 'Nothing is firing'}</b>
+          <div class="small">${d.lastCheck ? `Last check ${when(d.lastCheck)}.` : 'No check has run yet.'} ${d.scheduled ? '' : 'No scheduler is set up yet (CRON_SECRET), so checks only run from here.'}</div></div></div>
+        ${firing.length ? `<section class="panel"><div class="panel-head"><h2>Firing now</h2></div>${firing.map((a: any) => `<div class="todo">${a.page ? pill('high', 'paging') : pill('medium', 'notice')}
+          <div class="txt"><b>${esc(a.title)}</b><span class="small muted">${esc(a.detail)} · since ${when(a.firstAt)}${a.ackByName ? ` · ${esc(a.ackByName)} is on it` : ''}</span></div>
+          ${a.ackBy ? '' : `<button class="btn small primary" data-ack="${esc(a.id)}">I'm on it</button>`}</div>`).join('')}</section>` : ''}
+        <section class="panel"><div class="panel-head"><h2>Where alerts go</h2></div><dl class="kv">${chans.map(([k, l]) => `<dt>${esc(l)}</dt><dd>${d.channels[k] ? pill('on', 'set up') : pill('off', 'not set up')}</dd>`).join('')}</dl>
+          ${Object.values(d.channels).some(Boolean) ? '' : '<p class="small muted">Nothing is set up yet, so alerts only show here. See ADMIN_CONFIG.md.</p>'}</section>
+        <section class="panel"><div class="panel-head"><h2>Rules</h2><span class="small muted">v${d.version}</span></div><div class="tbl"><table><thead><tr><th>Rule</th><th>When</th><th>Who hears</th><th></th></tr></thead><tbody>
+          ${d.info.map((r: any) => { const c = d.rules[r.key]; return `<tr><td><b>${esc(r.name)}</b><div class="small muted">${esc(r.does)}</div></td>
+            <td class="small">${r.key === 'error_spike' ? `${c.threshold}× the normal rate, at least ${c.minVolume} errors` : r.key === 'app_crash' ? `${c.threshold}+ crash reports in an hour` : r.key === 'action_failures' || r.key === 'cloud_fallback' ? `${c.threshold}% or more, at least ${c.minVolume} in the hour` : 'Whenever it happens'}</td>
+            <td>${!c.on ? pill('off', 'off') : c.page ? pill('high', 'pages on-call') : pill('waiting', 'team chat')}</td><td></td></tr>`; }).join('')}</tbody></table></div></section>
+        <section class="panel"><div class="panel-head"><h2>Recent</h2></div>${past.length ? `<ul class="timeline">${past.slice(0, 20).map((a: any) => `<li>${esc(a.title)} ${a.rule === 'test' ? pill('plain', 'test') : pill('done', 'resolved')}<div class="small muted">${when(a.firstAt)}${a.resolvedAt ? `, resolved after ${dur(a.firstAt, a.resolvedAt)}` : ''}${a.ackByName ? ` · ${esc(a.ackByName)}` : ''} · ${Object.entries(a.notified ?? {}).filter(([k]) => k !== 'resolved').map(([k, v]) => `${k}: ${v}`).join(', ') || 'shown here only'}</div></li>`).join('')}</ul>` : '<div class="empty">No alerts yet.</div>'}</section>
+      </div>`;
+      $$('[data-ack]', el).forEach((b) => (b.onclick = async () => { try { const r = await post(`/alerts/${b.dataset.ack}`, { action: 'ack' }); toast(r.message); await render(); } catch (x) { toast(x instanceof ApiError ? x.message : 'Something went wrong.', true); } }));
+      $('#check', el)?.addEventListener('click', () => ask({ title: 'Check the rules now?', confirm: 'Check now', run: (v) => post('/alerts', { op: 'check', reason: v.reason }) }));
+      $('#testpage', el)?.addEventListener('click', () => ask({ title: 'Send a test page?', intro: 'The on-call phone, the team chat and the alert email all get a clearly marked test.', confirm: 'Send test', reasonHint: 'e.g. "New on-call rota starts today"',
+        run: (v) => post('/alerts', { op: 'test', reason: v.reason }) }));
+      $('#editrules', el)?.addEventListener('click', () => ask({ title: 'Change alert rules', confirm: 'Save rules', intro: 'Saved as a new version. "Pages" wakes the on-call person; otherwise only the team chat and email hear about it.',
+        fields: d.info.flatMap((r: any) => { const c = d.rules[r.key]; return [
+          { name: `${r.key}.mode`, label: r.name, type: 'select' as const, value: !c.on ? 'off' : c.page ? 'page' : 'chat', options: [['page', 'Pages on-call'], ['chat', 'Team chat and email only'], ['off', 'Off']] as [string, string][] },
+          ...(['sev1_incident', 'cleanup_missed'].includes(r.key) ? [] : [{ name: `${r.key}.threshold`, label: `${r.name}: threshold (${r.unit})`, type: 'number' as const, value: String(c.threshold) }]),
+          ...(['error_spike', 'action_failures', 'cloud_fallback'].includes(r.key) ? [{ name: `${r.key}.minVolume`, label: `${r.name}: ignore when fewer than`, type: 'number' as const, value: String(c.minVolume) }] : []),
+        ]; }),
+        run: (v) => post('/alerts', { op: 'rules', reason: v.reason, rules: Object.fromEntries(d.info.map((r: any) => [r.key, {
+          on: v[`${r.key}.mode`] !== 'off', page: v[`${r.key}.mode`] === 'page',
+          threshold: Number(v[`${r.key}.threshold`] ?? d.rules[r.key].threshold), minVolume: Math.round(Number(v[`${r.key}.minVolume`] ?? d.rules[r.key].minVolume)) }])) }) }));
+    },
+
+    async analytics(el) {
+      const d = await S.get<any>('/admin/v1/analytics');
+      const fmt = (v: number | null) => (v === null ? `<span class="muted" title="Fewer than ${d.minGroup} people">&lt;${d.minGroup}</span>` : n(v));
+      const pct = (v: number | null | undefined) => (v === undefined ? '<span class="muted">–</span>' : v === null ? `<span class="muted" title="Too few people">&lt;${d.minGroup}</span>` : `${v}%`);
+      const max = Math.max(1, ...d.daily.map((x: any) => x.users ?? 0));
+      const top = d.onboarding[0].users || 0;
+      const FEATURE: Record<string, string> = { chat: 'Chat', voice: 'Voice', live: 'Live conversation', quick_capture: 'Quick capture', focus: 'Focus mode', reschedule: 'Reschedule my day', brief: 'Morning brief', search: 'Search',
+        tasks: 'Tasks', schedule: 'Schedule', memory: 'Memory', insights: 'Insights', connections: 'Connected apps', team: 'Team', ecosystem: 'Me AI products', low_data: 'Data saver' };
+      const STEP: Record<string, string> = { welcome: 'Opened the app', language: 'Chose a language', rhythm: 'Set their daily rhythm', hustle: 'Picked their hustle', control: 'Chose privacy settings', done: 'Finished' };
+      el.innerHTML = `${head('Product analytics', `How people use Ugent, from anonymous counts the app sends: which features were used on which day, never what anyone wrote. Groups smaller than ${d.minGroup} people are hidden. People can turn this off in the app.`)}
+      <div class="stack">
+        <div class="numbers">
+          <div class="number"><div class="v">${fmt(d.active.today)}</div><div class="l">Opened Ugent today</div><div class="e">About ${fmt(d.active.avgDaily7)} a day this week</div></div>
+          <div class="number"><div class="v">${fmt(d.active.weekly)}</div><div class="l">This week</div><div class="e">People who opened it in the last 7 days</div></div>
+          <div class="number"><div class="v">${fmt(d.active.monthly)}</div><div class="l">This month</div><div class="e">Last 30 days</div></div>
+          <div class="number"><div class="v">${d.active.stickiness === null ? '–' : `${d.active.stickiness}%`}</div><div class="l">Come back daily</div><div class="e">Daily users as a share of monthly users</div></div>
+          <div class="number"><div class="v">${d.aha.reached === null ? '–' : `${d.aha.reached}%`}</div><div class="l">Reached the "aha" moment</div><div class="e">${esc(d.aha.definition)}</div></div>
+        </div>
+        <section class="panel"><div class="panel-head"><h2>People opening Ugent each day</h2><span class="small muted">Last 30 days</span></div>
+          <div class="bars" role="img" aria-label="Daily active people, last 30 days">${d.daily.map((x: any, i: number) => `<div class="${i === d.daily.length - 1 ? 'last' : ''}" style="height:${Math.max(2, ((x.users ?? 0) / max) * 100)}%" title="${esc(x.day)}: ${x.users ?? `fewer than ${d.minGroup}`}"></div>`).join('')}</div>
+          <div class="bar-labels"><span>${esc(d.daily[0].day)}</span><span>today</span></div></section>
+        <div class="row2">
+          <section class="panel"><div class="panel-head"><h2>Getting started</h2><span class="small muted">Last 30 days</span></div>
+            ${d.onboarding.map((s2: any) => `<div class="todo"><div class="txt"><b>${esc(STEP[s2.step] ?? s2.step)}</b><div class="meter"><i style="width:${top ? Math.round(((s2.users ?? 0) / top) * 100) : 0}%"></i></div></div><span class="num">${fmt(s2.users)}</span></div>`).join('')}</section>
+          <section class="panel"><div class="panel-head"><h2>Features used this week</h2><span class="small muted">Share of weekly people</span></div>
+            ${d.features.filter((f: any) => f.users !== 0).map((f: any) => `<div class="todo"><div class="txt"><b>${esc(FEATURE[f.feature] ?? f.feature)}</b><div class="meter"><i style="width:${f.share ?? 0}%"></i></div></div><span class="num">${f.share === null ? fmt(f.users) : `${f.share}%`}</span></div>`).join('') || '<div class="empty">No feature use reported yet.</div>'}</section>
+        </div>
+        <section class="panel"><div class="panel-head"><h2>Do people come back?</h2><span class="small muted">By the week they joined</span></div><div class="tbl"><table><thead><tr><th>Joined week of</th><th>People</th><th>Week 1</th><th>Week 2</th><th>Week 3</th><th>Week 4</th></tr></thead><tbody>
+          ${d.cohorts.length ? d.cohorts.map((c: any) => `<tr><td>${esc(new Date(c.week).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }))}</td><td class="num">${fmt(c.size)}</td><td class="num">${pct(c.w1)}</td><td class="num">${pct(c.w2)}</td><td class="num">${pct(c.w3)}</td><td class="num">${pct(c.w4)}</td></tr>`).join('') : '<tr><td colspan="6" class="muted">No sign-ups yet.</td></tr>'}</tbody></table></div>
+          <p class="small muted" style="margin-bottom:0">Week 1 means the week after they joined. A dash means that week hasn't happened yet.</p></section>
+        <section class="panel"><div class="panel-head"><h2>Plans</h2></div><dl class="kv">${Object.entries(d.plans).map(([k, v]) => `<dt>${esc(planName(k))}</dt><dd>${fmt(v as number | null)} accounts</dd>`).join('')}
+          <dt>Started an upgrade (30 days)</dt><dd>Pro ${fmt(d.upgradesStarted.pro)} · Team ${fmt(d.upgradesStarted.team)}</dd></dl></section>
+      </div>`;
     },
 
     async approvals(el) {

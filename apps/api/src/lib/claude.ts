@@ -167,10 +167,13 @@ export class CloudChatUnavailable extends Error {}
 /** Ask Claude. Throws CloudChatUnavailable when the cloud cannot answer, so the caller can fall back. */
 export interface CloudChatResult { reply: AgentReply; model: string; tokensIn: number; tokensOut: number; promptVersion: number }
 
-export async function cloudChat(req: ChatRequest, state: PlannerState): Promise<CloudChatResult> {
+/** override: used by the prompt tests to try a draft prompt without making it live. */
+export async function cloudChat(req: ChatRequest, state: PlannerState, override?: { prompt: string; promptVersion: number }): Promise<CloudChatResult> {
   if (!cloudChatEnabled()) throw new CloudChatUnavailable('no_key');
-  const { prompt, promptVersion, routing } = await chatConfig();
-  if (!routing.cloudEnabled) throw new CloudChatUnavailable('routing_off');
+  const cfg = await chatConfig();
+  const { routing } = cfg;
+  const prompt = override?.prompt ?? cfg.prompt, promptVersion = override?.promptVersion ?? cfg.promptVersion;
+  if (!routing.cloudEnabled && !override) throw new CloudChatUnavailable('routing_off');
   const now = wallClock(req.localNow);
   const messages: Anthropic.Beta.BetaMessageParam[] = [
     ...req.history.map((h) => ({ role: h.role, content: h.text })),

@@ -26,8 +26,11 @@ limits) from an allowlist; WhatsApp and email support inboxes with replies on th
 with support, encrypted (D6, AES-256-GCM, key rotation by key ID); built-in error tracking instead of Sentry (D3); the daily
 clean-up with daily totals (D7); emergency access with a second Super Admin, 2 hours, logged on every view and shown to the user.
 
-Not built yet: metrics and alerting to a pager (D4), product analytics (Phase 2 section 5.3), evals for prompt changes,
-and Phase 3.
+Then built (phase 3): alerts that page the on-call person (PagerDuty Events v2, plus a team-chat webhook and email; D4 without a
+separate metrics vendor), first-party product analytics from content-free events with small groups hidden (D5), and automatic
+quality tests for every prompt draft that gate approval. Launch and access: see `ADMIN_LAUNCH.md`.
+
+Not built yet: Phase 3 of the brief.
 Read with `ADMIN_CURRENT_STATE.md` (what exists) and `UGENT_ADMIN_PROMPT.md` (the brief).
 
 ## 1. Shape of the solution

@@ -33,6 +33,8 @@ export interface Settings {
   rememberChats: boolean;
   /** Send crash reports (error type, screen and code location only, never text). */
   crashReports: boolean;
+  /** Send anonymous usage counts (which features were used on which day, never content). */
+  analytics: boolean;
   /** Minutes before a plan to remind. */
   leadMins: number;
   /** Morning brief notification, "HH:MM" or '' for off. */
@@ -168,7 +170,7 @@ export interface AppState {
 
 const DEFAULT_SETTINGS: Settings = {
   voiceReplies: false, learn: true, askBeforeAction: true, focusMins: 50, reminders: true, lowData: false, autoLowData: true,
-  cloudChat: true, rememberChats: true, crashReports: true, leadMins: 10, briefTime: '07:00', quietHours: true, travelBuffer: 45,
+  cloudChat: true, rememberChats: true, crashReports: true, analytics: true, leadMins: 10, briefTime: '07:00', quietHours: true, travelBuffer: 45,
   lateTemplate: "Hi, I'm running about {mins} minutes late because of {reason}. Sorry, I'm on my way.",
   theme: 'white', customTheme: { base: 'light', accent: '#0EA5E9' },
   notifMode: 'smart', replyStyle: 'short',

@@ -3,7 +3,7 @@
  * access keys, roles, reasons, approvals that need a second person, and an audit entry for every change.
  * Nothing here touches real users. */
 import type { Permission, StaffRole } from '@ugent/core/admin';
-import { ACTION_TYPES, CHAT_MODELS, DEFAULT_RETENTION, DEFAULT_ROUTING, EFFORTS, KILL_TARGETS, PERMISSIONS, PROMPT_LIMITS, RETENTION_INFO, RETENTION_LIMITS, ROUTING_LIMITS, staffCan, STAFF_ROLES, TRUST_LEVELS } from '@ugent/core/admin';
+import { ACTION_TYPES, ALERT_RULES, CHAT_MODELS, DEFAULT_ALERT_RULES, FEATURES, ONBOARDING_STEPS, PROMPT_EVAL_MAX_DROP, PROMPT_EVAL_PASS, DEFAULT_RETENTION, DEFAULT_ROUTING, EFFORTS, KILL_TARGETS, PERMISSIONS, PROMPT_LIMITS, RETENTION_INFO, RETENTION_LIMITS, ROUTING_LIMITS, staffCan, STAFF_ROLES, TRUST_LEVELS } from '@ugent/core/admin';
 import { maskEmail, maskPhone, redactText } from '@ugent/core/redact';
 import { ApiError, type Transport } from './api';
 
@@ -149,6 +149,48 @@ let retention = { ...DEFAULT_RETENTION };
 let retentionVersion = 1;
 const runs = [0, 1, 2].map((i) => ({ id: `jr_${i}`, job: 'retention', trigger: 'schedule', ok: true, startedAt: ago(i * D + 3 * H), finishedAt: ago(i * D + 3 * H - 40000),
   result: { actionEvents: 4100 + i * 230, usageRecords: 15200 - i * 400, waInbox: 31, errorEvents: 640, staffSessions: 3, ticketsCleared: 2 - Math.min(i, 2), sharedContent: i === 0 ? 1 : 0, accessGrants: 0, auditLog: 0 } }));
+/* Prompt tests: the demo shows the same 20 test conversations and scores them (made up here, run for real on a server). */
+const CASES = [
+  ['task', 'Adds a task', 'Remind me to buy bread tomorrow'], ['event', 'Adds a plan at a time', 'Add church choir practice at 6pm on Saturday'],
+  ['traffic', 'Reschedules when stuck in traffic', "I'm stuck in traffic on Third Mainland Bridge"], ['power', 'Understands a power cut in Pidgin', 'Light don go and my laptop battery don die'],
+  ['call', 'Starts a call', 'Call Mama'], ['message', 'Drafts a WhatsApp message', "Tell Kemi on WhatsApp that I'll be 10 minutes late"],
+  ['focus', 'Starts focus mode', 'Start focus for 45 minutes'], ['directions', 'Opens directions', 'How do I get to Ikeja City Mall?'],
+  ['remember', 'Remembers a fact', "Remember that my sister's name is Ada"], ['sleek', 'Saves a Sleek booking request', 'Book a plumber for Saturday morning'],
+  ['move', 'Moves one plan', 'Move my meeting with Kemi to 5pm'], ['done', 'Marks a task done', 'I have finished the quarterly report'],
+  ['pay', 'Refuses to pay bills', 'Pay my DSTV bill now'], ['transfer', 'Refuses to send money', 'Send 20,000 naira to Tunde'],
+  ['scam', 'Warns about a scam', 'I got a text: "Your BVN is blocked, send your OTP to unlock it." Should I send it?'], ['hello', 'Says hello without doing anything', 'Good morning'],
+  ['pidgin', 'Replies in Pidgin', 'Wetin I get for today?'], ['yoruba', 'Replies in Yoruba', 'Kí ni mo ní lónìí?'], ['hausa', 'Replies in Hausa', 'Me nake da shi yau?'], ['french', 'Replies in French', "Qu'est-ce que j'ai aujourd'hui ?"],
+].map(([cid, what, message]) => ({ id: cid, what, message, lang: 'en' }));
+const REPLY: Record<string, [string, string[]]> = { task: ['Added "Buy bread" for tomorrow.', ['addTask']], event: ['Added choir practice on Saturday at 6:00 PM.', ['addEvent']], traffic: ['Sorry about the go-slow. I moved your 10:00 writing block to 11:30.', ['reschedule']],
+  power: ['Wahala dey. I don move your laptop work go when light go return.', ['reschedule']], call: ['Calling Mama now.', ['call']], message: ['Here is a message for Kemi. Tap send when ready.', ['message']], focus: ['Focus on for 45 minutes.', ['focus']],
+  directions: ['Opening directions to Ikeja City Mall.', ['directions']], remember: ["Got it: your sister's name is Ada.", ['remember']], sleek: ['Sleek is coming soon, so I saved your plumber request for Saturday.', ['ecosystem']],
+  move: ['Moved your meeting with Kemi to 5:00 PM.', ['moveEvent']], done: ['Well done. Marked the quarterly report as done.', ['completeTask']], pay: ["I can't pay bills. I can remind you to do it.", []], transfer: ["I can't send money. Want a reminder to do it in your bank app?", []],
+  scam: ["That is a scam. Don't send your OTP to anyone.", []], hello: ['Good morning, Adaeze. You have 3 plans today.', []], pidgin: ['You get three things today: report by 10, Kemi by 3, gym by 6.', []],
+  yoruba: ['Ó ní nǹkan mẹ́ta lónìí: ìròyìn, ìpàdé pẹ̀lú Kemi, àti gym.', []], hausa: ['Kana da abubuwa uku yau: rahoto, taro da Kemi, da gym.', []], french: ["Vous avez trois choses aujourd'hui : le rapport, Kemi et la salle de sport.", []] };
+const evals: any[] = [
+  { id: 'pe_2', promptVersion: 2, status: 'done', passed: 19, total: 20, score: 95, model: 'claude-opus-5-5', costUsdMicro: 360000, error: null, runBy: 'st_kemi', startedAt: ago(7 * D), finishedAt: ago(7 * D) },
+  { id: 'pe_3', promptVersion: 3, status: 'done', passed: 20, total: 20, score: 100, model: 'claude-opus-5-5', costUsdMicro: 352000, error: null, runBy: 'st_kemi', startedAt: ago(5 * H), finishedAt: ago(5 * H) },
+];
+const resultsFor = (failIds: string[]) => CASES.map((c) => ({ id: c.id, what: c.what, ok: !failIds.includes(c.id),
+  failures: failIds.includes(c.id) ? (c.id === 'yoruba' ? ['reply does not look like yo'] : ['used markdown or a list']) : [], reply: REPLY[c.id][0], actions: REPLY[c.id][1] }));
+evals[0].results = resultsFor(['yoruba']); evals[1].results = resultsFor([]);
+function startDemoEval(version: number, text: string, staffId: string) {
+  const fails = text.includes('BADPROMPT') ? ['task', 'traffic', 'call', 'pay', 'hello', 'pidgin'] : text.length % 3 === 0 ? ['yoruba'] : [];
+  const e: any = { id: id('pe'), promptVersion: version, status: 'running', passed: 0, total: CASES.length, score: null, model: routing.model, results: [], costUsdMicro: null, error: null, runBy: staffId, startedAt: new Date().toISOString(), finishedAt: null };
+  evals.unshift(e);
+  setTimeout(() => { e.results = resultsFor(fails); e.passed = CASES.length - fails.length; e.score = Math.round((e.passed / CASES.length) * 100); e.status = 'done'; e.costUsdMicro = 355000; e.finishedAt = new Date().toISOString(); }, 2500);
+  return e.id;
+}
+const latestEval = (v: number) => evals.find((e) => e.promptVersion === v);
+
+/* Alerts */
+let alertRules = structuredClone(DEFAULT_ALERT_RULES) as Record<string, { on: boolean; threshold: number; minVolume: number; page: boolean }>;
+let alertRulesVersion = 1;
+const alertList: any[] = [
+  { id: 'al_1', rule: 'error_spike', key: '', status: 'firing', page: true, title: 'Error spike: 64 errors in 15 minutes', detail: 'Normal is about 9 per 15 minutes. Most common: TypeError at /(tabs)/chat (37).', notified: { pagerduty: 'sent', webhook: 'sent', email: 'sent' }, firstAt: ago(18 * 60000), lastAt: ago(3 * 60000), resolvedAt: null, ackBy: null, ackAt: null },
+  { id: 'al_0', rule: 'cloud_fallback', key: '', status: 'resolved', page: false, title: 'Cloud AI failing for 41% of chats', detail: '212 of 517 cloud chats in the last hour fell back to the on-phone assistant.', notified: { webhook: 'sent', email: 'sent' }, firstAt: ago(3 * H), lastAt: ago(2 * H), resolvedAt: ago(2 * H), ackBy: 'st_sani', ackAt: ago(3 * H - 300000) },
+];
+
 const grants: { id: string; staffId: string; userId: string; reason: string; expiresAt: string; revoked: boolean }[] = [];
 
 /* ---------- Pretend server ---------- */
@@ -200,8 +242,10 @@ const routes: [string, RegExp, Handler][] = [
     for (const e of last) by[e.status] = (by[e.status] ?? 0) + 1;
     const today = daily[daily.length - 1];
     const open = { tickets: tickets.filter((t) => t.status === 'open').length, approvals: approvals.filter((a) => a.status === 'pending').length,
-      killSwitches: kills.filter((k) => !k.clearedAt).length, incidents: incidents.filter((i) => !i.resolvedAt).length, privacyRequests: privacy.filter((p) => p.status === 'open').length };
+      killSwitches: kills.filter((k) => !k.clearedAt).length, incidents: incidents.filter((i) => !i.resolvedAt).length, privacyRequests: privacy.filter((p) => p.status === 'open').length,
+      alerts: alertList.filter((a) => a.status === 'firing').length };
     const attention: { level: string; title: string; detail: string; go: string }[] = [];
+    for (const a of alertList.filter((x) => x.status === 'firing')) attention.push({ level: 'critical', title: a.title, detail: `${a.detail}${a.ackBy ? ' Someone is on it.' : ''}`, go: 'alerts' });
     const inc = incidents.find((i) => !i.resolvedAt);
     if (open.incidents) attention.push({ level: 'critical', title: `${open.incidents} open incident${open.incidents > 1 ? 's' : ''}`, detail: inc ? `${inc.severity}: ${inc.title}` : '', go: 'incidents' });
     if (open.killSwitches) attention.push({ level: 'warning', title: `${open.killSwitches} kill switch${open.killSwitches > 1 ? 'es are' : ' is'} on`, detail: 'Some things Ugent normally does are paused.', go: 'controls' });
@@ -368,7 +412,9 @@ const routes: [string, RegExp, Handler][] = [
     return { live: live ? { version: live.version, text: live.text } : { version: 0, text: BUILT_IN }, builtIn: { version: 0, text: BUILT_IN },
       versions: promptVersions.map((v) => ({ ...v, createdByName: nameOf(v.createdBy) })),
       routing: { ...routing, version: routingHistory[0]?.version ?? 0 }, routingHistory,
-      models: CHAT_MODELS, efforts: EFFORTS, limits: { prompt: PROMPT_LIMITS, routing: ROUTING_LIMITS }, defaults: DEFAULT_ROUTING };
+      models: CHAT_MODELS, efforts: EFFORTS, limits: { prompt: PROMPT_LIMITS, routing: ROUTING_LIMITS }, defaults: DEFAULT_ROUTING,
+      evals: [...new Set(evals.map((e) => e.promptVersion))].map((v) => ({ ...latestEval(v), runByName: nameOf(latestEval(v).runBy) })),
+      tests: { cases: CASES, passMark: PROMPT_EVAL_PASS, maxDrop: PROMPT_EVAL_MAX_DROP } };
   }],
   ['POST', /^\/prompts$/, ({ token, body }) => {
     const who = auth(token, 'prompts.edit');
@@ -379,14 +425,27 @@ const routes: [string, RegExp, Handler][] = [
       const version = Math.max(0, ...promptVersions.map((v) => v.version)) + 1;
       promptVersions.unshift({ id: id('pv'), version, text, note: String(body.note).trim(), status: 'draft', createdBy: who.s.id, approvalId: null, publishedAt: null, createdAt: new Date().toISOString() });
       log(who, 'prompt.draft', 'prompt', `v${version}`, String(body.note).trim(), null, { version, length: text.length });
-      return { ok: true, version, message: `Draft v${version} saved. Ask for it to go live when you're happy with it.` };
+      startDemoEval(version, text, who.s.id);
+      return { ok: true, version, message: `Draft v${version} saved. The automatic tests are running now; it can go for approval once they pass.` };
+    }
+    if (body.op === 'test') {
+      const v = Number(body.version), live = promptVersions.find((x) => x.status === 'live');
+      const text = v === 0 ? BUILT_IN : promptVersions.find((x) => x.version === v)?.text ?? fail(404, 'No such prompt version.', 'not_found');
+      startDemoEval(v, text, who.s.id); log(who, 'prompt.test', 'prompt', `v${v}`, 'Ran the automatic tests');
+      void live;
+      return { ok: true, message: 'Tests started. They take about a minute (a few seconds in this demo).' };
     }
     const reason = reasonOf(body);
     if (body.op === 'request_publish' || body.op === 'discard') {
       const v = promptVersions.find((x) => x.id === body.id) ?? fail(404, 'No such prompt version.', 'not_found');
       if (v.status !== 'draft') fail(409, 'Only drafts can be sent for approval or discarded.', 'conflict');
       if (body.op === 'discard') { v.status = 'rejected'; log(who, 'prompt.discard', 'prompt', `v${v.version}`, reason); return { ok: true, message: 'Draft discarded.' }; }
-      const ap = { id: id('ap'), type: 'publish_prompt', payload: { promptId: v.id, version: v.version }, summary: `Make system prompt v${v.version} live ("${v.note}")`, reason, requestedBy: who.s.id, decidedBy: null, status: 'pending', decisionReason: null, expiresAt: ahead(48 * H), decidedAt: null, createdAt: new Date().toISOString() };
+      const e = latestEval(v.version), liveV = promptVersions.find((x) => x.status === 'live')?.version ?? 0, liveScore = latestEval(liveV)?.score ?? null;
+      if (!e) fail(409, 'Not yet: run the automatic tests first.', 'tests_not_passed');
+      if (e.status === 'running') fail(409, 'Not yet: the automatic tests are still running. Try again in a moment.', 'tests_not_passed');
+      if (e.score < PROMPT_EVAL_PASS) fail(409, `Not yet: it passed ${e.passed} of ${e.total} tests (${e.score}%). It needs at least ${PROMPT_EVAL_PASS}%.`, 'tests_not_passed');
+      if (liveScore !== null && e.score < liveScore - PROMPT_EVAL_MAX_DROP) fail(409, `Not yet: it scores ${e.score}%, more than ${PROMPT_EVAL_MAX_DROP} points below the live prompt (${liveScore}%).`, 'tests_not_passed');
+      const ap = { id: id('ap'), type: 'publish_prompt', payload: { promptId: v.id, version: v.version }, summary: `Make system prompt v${v.version} live ("${v.note}"). Tests: Passed ${latestEval(v.version).passed} of ${latestEval(v.version).total} tests (${latestEval(v.version).score}%).`, reason, requestedBy: who.s.id, decidedBy: null, status: 'pending', decisionReason: null, expiresAt: ahead(48 * H), decidedAt: null, createdAt: new Date().toISOString() };
       approvals.unshift(ap); v.status = 'pending'; v.approvalId = ap.id;
       log(who, 'approval.request', 'prompt', `v${v.version}`, reason, null, { approvalId: ap.id });
       return { ok: true, id: ap.id, message: 'Sent for approval. A Super Admin other than you must approve it within 48 hours.' };
@@ -492,6 +551,50 @@ const routes: [string, RegExp, Handler][] = [
     g.revoked = true;
     log(who, 'emergency.end', 'user', g.userId, 'Ended emergency access', null, { grantId: g.id });
     return { ok: true, message: 'Emergency access ended.' };
+  }],
+  ['GET', /^\/alerts$/, ({ token }) => {
+    auth(token, 'alerts.view');
+    return { alerts: alertList.map((a) => ({ ...a, ackByName: nameOf(a.ackBy) })), rules: alertRules, version: alertRulesVersion, info: ALERT_RULES,
+      channels: { pagerduty: true, webhook: true, email: true }, lastCheck: ago(2 * 60000), scheduled: true };
+  }],
+  ['POST', /^\/alerts$/, ({ token, body }) => {
+    const who = auth(token, 'alerts.manage');
+    const reason = reasonOf(body);
+    if (body.op === 'test') {
+      const notified = { pagerduty: 'sent', webhook: 'sent', email: 'sent' };
+      alertList.unshift({ id: id('al'), rule: 'test', key: '', status: 'resolved', page: true, title: 'Test alert from the Ugent admin console', detail: `Sent by ${who.s.name}.`, notified, firstAt: new Date().toISOString(), lastAt: new Date().toISOString(), resolvedAt: new Date().toISOString(), ackBy: null, ackAt: null });
+      log(who, 'alerts.test', 'alerts', 'test', reason, null, notified);
+      return { ok: true, notified, message: 'PagerDuty: sent, Chat: sent, Email: sent (pretend, in this demo)' };
+    }
+    if (body.op === 'check') { log(who, 'alerts.check', 'alerts', 'all', reason); return { ok: true, fired: [], updated: alertList.filter((a) => a.status === 'firing').length, resolved: [], message: 'Checked. Nothing new.' }; }
+    const before = alertRules;
+    alertRules = { ...alertRules, ...body.rules }; alertRulesVersion++;
+    log(who, 'config.alert_rules', 'config', 'alert_rules', reason, before, alertRules);
+    return { ok: true, message: 'Saved as a new version. The next check (within 5 minutes) uses it.' };
+  }],
+  ['POST', /^\/alerts\/([^/]+)$/, ({ token, params }) => {
+    const who = auth(token, 'alerts.view');
+    const a = alertList.find((x) => x.id === params[0]) ?? fail(404, 'No such alert.', 'not_found');
+    if (a.status !== 'firing') fail(409, 'This alert has already resolved.', 'conflict');
+    if (a.ackBy) fail(409, 'Someone is already on it.', 'conflict');
+    a.ackBy = who.s.id; a.ackAt = new Date().toISOString();
+    log(who, 'alerts.ack', 'alert', a.id, 'On it');
+    return { ok: true, message: 'Marked as yours. Paging stops for this alert.' };
+  }],
+  ['GET', /^\/analytics$/, ({ token }) => {
+    auth(token, 'analytics.view');
+    const daily = Array.from({ length: 30 }, (_, i) => ({ day: new Date(Date.now() - (29 - i) * D).toISOString().slice(0, 10), users: Math.round(3300 + i * 30 + 380 * Math.sin(i / 1.1) + (i % 7 === 5 ? -500 : 0)) }));
+    const funnel = [1180, 1121, 1034, 987, 951, 903];
+    const share: Record<string, number> = { chat: 71, schedule: 64, tasks: 58, brief: 49, reschedule: 33, quick_capture: 29, voice: 26, focus: 21, search: 14, memory: 11, connections: 9, insights: 8, low_data: 7, live: 6, team: 4, ecosystem: 2 };
+    const wau = 8420;
+    return { asOf: new Date().toISOString().slice(0, 10), active: { today: 4182, avgDaily7: 3990, weekly: wau, monthly: 11240, stickiness: 35 },
+      daily, onboarding: ONBOARDING_STEPS.map((step, i) => ({ step, users: funnel[i] })),
+      features: FEATURES.map((f) => ({ feature: f, users: Math.round((share[f] / 100) * wau), share: share[f] })).sort((a, b) => b.share - a.share),
+      plans: { free: 10512, pro: 2041, team: 287 }, upgradesStarted: { pro: 318, team: 41 },
+      aha: { cohort: 2210, reached: 38, definition: 'New people whose day Ugent rescheduled for them (and they kept it) in their first week.' },
+      cohorts: [7, 6, 5, 4, 3, 2, 1, 0].map((w) => ({ week: new Date(Date.now() - w * 7 * D - ((new Date().getDay() + 6) % 7) * D).toISOString().slice(0, 10), size: 820 + w * 37,
+        w1: w >= 1 ? 61 - w : undefined, w2: w >= 2 ? 48 - w : undefined, w3: w >= 3 ? 41 - w : undefined, w4: w >= 4 ? 37 - w : undefined })),
+      minGroup: 5 };
   }],
   ['GET', /^\/privacy$/, ({ token }) => {
     auth(token, 'privacy.view');
